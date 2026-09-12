@@ -276,3 +276,8 @@ Radio recordings, broadcasts, station streams, and generated transcripts may be 
 ## Status
 
 RaDUO is a dataset-preparation utility, not a finished model or a guarantee of transcript accuracy. Stream URLs and third-party APIs can change or become unavailable; run `probe` before long collections and preserve the `run_config.json` file alongside each dataset release for reproducibility.
+
+## Community
+Thanks to the [LINUX DO](https://linux.do/) community for providing an open and friendly platform for technical discussions.
+
+
