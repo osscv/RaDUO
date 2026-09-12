@@ -1,0 +1,15 @@
+{
+  "stations": [
+    { "id": "warna942_sg", "name": "WARNA 942", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WARNA942FM_PREM.aac", "language": "malay" },
+    { "id": "klasik_fm_my", "name": "Klasik FM", "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KLASIK.mp3", "language": "malay" },
+    { "id": "kelantan_fm_my", "name": "Kelantan FM", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KELANTAN_FMAAC.aac", "language": "malay" },
+    { "id": "asyik_fm_my", "name": "Asyik FM", "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/ASYIK_FM.mp3", "language": "malay" },
+    { "id": "kl_fm_my", "name": "KL FM", "url": "https://22273.live.streamtheworld.com/KL_FMAAC/HLS/playlist.m3u8?id=32975", "language": "malay" },
+    { "id": "mutiara_fm_my", "name": "Mutiara FM", "url": "https://28093.live.streamtheworld.com/MUTIARA_FMAAC/HLS/playlist.m3u8?id=32976", "language": "malay" },
+    { "id": "perlis_fm_my", "name": "Perlis FM", "url": "https://28093.live.streamtheworld.com/PERLIS_FMAAC/HLS/playlist.m3u8?id=32977", "language": "malay" },
+    { "id": "sabah_fm_my", "name": "Sabah FM", "url": "https://28103.live.streamtheworld.com/SABAH_FMAAC/HLS/playlist.m3u8?id=32990", "language": "malay" },
+    { "id": "988_fm_my", "name": "988 FM", "url": "https://22253.live.streamtheworld.com/988_FMAAC.aac", "language": "mandarin" },
+    { "id": "eightwuxian_my", "name": "Eight WuXian", "url": "https://n06-us.rcs.revma.com/qp0xrd9mtd3vv/hls.m3u8?rj-ttl=5&rj-tok=AAABoJFEYUsAtcRc6aVKvv0g6g", "language": "mandarin" },
+    { "id": "988_fm_my_full", "name": "988 FM (full query)", "url": "https://22253.live.streamtheworld.com/988_FMAAC.aac?pname=StandardPlayerV4&pversion=4.19.2-044&csegid=888&dist=988_player_android&tdsdk=js-2.9&swm=false&banners=300x250%2C728x90&burst-time=15&sbmid=a5a19ee0-1175-4a53-ec86-bf3e6a29e606", "language": "mandarin" }
+  ]
+}

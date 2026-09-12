@@ -1,0 +1,6 @@
+{
+  "stations": [
+    { "id": "eightwuxian_notoken", "name": "Eight WuXian (no token)", "url": "https://n06-us.rcs.revma.com/qp0xrd9mtd3vv/hls.m3u8", "language": "mandarin" },
+    { "id": "eightwuxian_plain", "name": "Eight WuXian (plain mount)", "url": "https://n06-us.rcs.revma.com/qp0xrd9mtd3vv", "language": "mandarin" }
+  ]
+}

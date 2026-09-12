@@ -1,0 +1,9 @@
+{
+  "stations": [
+    { "id": "938now_sg", "name": "938NOW", "url": "https://22893.live.streamtheworld.com/938NOW_PREM.aac", "language": "english" },
+    { "id": "class95_sg", "name": "CLASS 95", "url": "https://22393.live.streamtheworld.com/CLASS95_PREM.aac", "language": "english" },
+    { "id": "traxx_fm_my", "name": "TraXX FM", "url": "https://28103.live.streamtheworld.com/TRAXX_FMAAC/HLS/playlist.m3u8?id=32959", "language": "english" },
+    { "id": "ai_fm_my", "name": "AI FM", "url": "https://22283.live.streamtheworld.com/AI_FMAAC/HLS/playlist.m3u8?id=32961", "language": "mandarin" },
+    { "id": "nasional_fm_my", "name": "Nasional FM", "url": "https://22273.live.streamtheworld.com/NASIONAL_FMAAC/HLS/playlist.m3u8?id=32958", "language": "malay" }
+  ]
+}

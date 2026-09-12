@@ -1,0 +1,5010 @@
+{
+  "_comment": [
+    "Edited from the Radio ASR Dataset Builder UI."
+  ],
+  "stations": [
+    {
+      "id": "938now_sg_en",
+      "name": "938NOW",
+      "url": "https://22893.live.streamtheworld.com/938NOW_PREM.aac",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "news",
+      "enabled": true,
+      "notes": "Mediacorp news/talk, Singapore-accented English"
+    },
+    {
+      "id": "class95_sg_en",
+      "name": "CLASS 95",
+      "url": "https://22393.live.streamtheworld.com/CLASS95_PREM.aac",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "music",
+      "enabled": true,
+      "notes": "Mediacorp adult contemporary; speech mainly in DJ segments"
+    },
+    {
+      "id": "gold905_sg_en",
+      "name": "GOLD 90.5",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/GOLD905_PREM.aac",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "music",
+      "enabled": true,
+      "notes": "Mediacorp oldies, heavy DJ talk"
+    },
+    {
+      "id": "yes933_sg_zh",
+      "name": "YES 93.3",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "music",
+      "enabled": true,
+      "notes": "Mediacorp Mandarin CHR; Singapore Mandarin DJ speech"
+    },
+    {
+      "id": "warna942_sg_ms",
+      "name": "WARNA 94.2",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WARNA942FM_PREM.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Mediacorp Malay talk/music"
+    },
+    {
+      "id": "traxx_fm_my_en",
+      "name": "TraXX FM",
+      "url": "https://28103.live.streamtheworld.com/TRAXX_FMAAC/HLS/playlist.m3u8?id=32959",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM English, Malaysian-accented"
+    },
+    {
+      "id": "ai_fm_my_zh",
+      "name": "AI FM",
+      "url": "https://22283.live.streamtheworld.com/AI_FMAAC/HLS/playlist.m3u8?id=32961",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Chinese; Malaysian Mandarin, some dialect segments"
+    },
+    {
+      "id": "988_fm_my_zh",
+      "name": "988 FM",
+      "url": "https://22253.live.streamtheworld.com/988_FMAAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "yue"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Chinese commercial; Mandarin with Cantonese/Hokkien code-switching"
+    },
+    {
+      "id": "eightwuxian_my_zh",
+      "name": "Eight WuXian (8FM)",
+      "url": "https://n06-us.rcs.revma.com/qp0xrd9mtd3vv/hls.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "yue",
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Mandarin/English/Cantonese mix - good code-switching material. The rj-tok token in the original URL is not required."
+    },
+    {
+      "id": "nasional_fm_my_ms",
+      "name": "Nasional FM",
+      "url": "https://22273.live.streamtheworld.com/NASIONAL_FMAAC/HLS/playlist.m3u8?id=32958",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "talk",
+      "enabled": true,
+      "notes": "RTM national Malay talk; high speech ratio"
+    },
+    {
+      "id": "klasik_fm_my_ms",
+      "name": "Klasik FM",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KLASIK.mp3",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "music",
+      "enabled": true,
+      "notes": "RTM classic Malay music"
+    },
+    {
+      "id": "kelantan_fm_my_ms",
+      "name": "Kelantan FM",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/KELANTAN_FMAAC.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kota Bharu",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM state station; Kelantanese Malay dialect"
+    },
+    {
+      "id": "asyik_fm_my_ms",
+      "name": "Asyik FM",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/ASYIK_FM.mp3",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Orang Asli/rural programming; distinctive dialects"
+    },
+    {
+      "id": "kl_fm_my_ms",
+      "name": "KL FM",
+      "url": "https://22273.live.streamtheworld.com/KL_FMAAC/HLS/playlist.m3u8?id=32975",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Kuala Lumpur city station"
+    },
+    {
+      "id": "mutiara_fm_my_ms",
+      "name": "Mutiara FM",
+      "url": "https://28093.live.streamtheworld.com/MUTIARA_FMAAC/HLS/playlist.m3u8?id=32976",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Penang",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Penang; northern Malay dialect"
+    },
+    {
+      "id": "perlis_fm_my_ms",
+      "name": "Perlis FM",
+      "url": "https://28093.live.streamtheworld.com/PERLIS_FMAAC/HLS/playlist.m3u8?id=32977",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kangar",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Perlis; northern Malay dialect"
+    },
+    {
+      "id": "sabah_fm_my_ms",
+      "name": "Sabah FM",
+      "url": "https://28103.live.streamtheworld.com/SABAH_FMAAC/HLS/playlist.m3u8?id=32990",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "msa",
+        "may",
+        "malay",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kota Kinabalu",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Sabah; East Malaysian accent"
+    },
+    {
+      "id": "minnal_fm_my_ta",
+      "name": "Minnal FM",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/MINNAL_FMAAC.aac",
+      "language": "tamil",
+      "expected_langs": [
+        "ta",
+        "tam",
+        "tamil"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "RTM Tamil service"
+    },
+    {
+      "id": "rri_pro3_id",
+      "name": "RRI Pro 3 KBRN",
+      "url": "https://stream-node0.rri.co.id/streaming/14/9014/kbrn.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "RRI national news network; very high speech ratio"
+    },
+    {
+      "id": "genfm_jakarta_id",
+      "name": "Gen 98.7 FM Jakarta",
+      "url": "http://103.246.184.62:1935/noice_genfm/genfm/chunklist_w279187457.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Jakarta youth station; HLS chunklist URL may need refreshing over time"
+    },
+    {
+      "id": "jak101_fm_id",
+      "name": "Jak 101 FM",
+      "url": "http://103.246.184.62:1935/noice_jakfm/jakfm/chunklist_w1246572933.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Jakarta; HLS chunklist URL may need refreshing over time"
+    },
+    {
+      "id": "mustang_fm_id",
+      "name": "Mustang 88.0 FM Jakarta",
+      "url": "http://103.246.184.62:1935/noice_mustangfm/mustangfm/chunklist.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Jakarta talk/music"
+    },
+    {
+      "id": "rthk_radio1_hk_yue",
+      "name": "RTHK Radio 1",
+      "url": "https://rthkaudio1-lh.akamaihd.net/i/radio1_1@355864/index_56_a-p.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "news",
+      "enabled": true,
+      "notes": "News/current affairs; the cleanest Cantonese speech source here"
+    },
+    {
+      "id": "rthk_radio2_hk_yue",
+      "name": "RTHK Radio 2",
+      "url": "https://rthkaudio2-lh.akamaihd.net/i/radio2_1@355865/index_56_a-p.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "Cantonese talk + Cantopop"
+    },
+    {
+      "id": "rthk_radio5_hk_yue",
+      "name": "RTHK Radio 5",
+      "url": "https://rthkaudio5-lh.akamaihd.net/i/radio5_1@355868/index_56_a-p.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "talk",
+      "enabled": true,
+      "notes": "Talk-heavy, clearly enunciated Cantonese"
+    },
+    {
+      "id": "rthk_radio3_hk_en",
+      "name": "RTHK Radio 3",
+      "url": "https://rthkaudio3-lh.akamaihd.net/i/radio3_1@355866/index_56_a-p.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "talk",
+      "enabled": true,
+      "notes": "Hong Kong English talk; mixed native/HK accents"
+    },
+    {
+      "id": "taipei_radio_tw_zh",
+      "name": "Taipei Radio (臺北電台)",
+      "url": "https://stream.ginnet.cloud/live0130lo-yfyo/_definst_/fm/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "nan"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "talk",
+      "enabled": true,
+      "notes": "Taiwanese Mandarin, some Hokkien segments"
+    },
+    {
+      "id": "bcc_news_tw_zh",
+      "name": "BCC News Network (中廣新聞網)",
+      "url": "https://n03.rcs.revma.com/78fm9wyy2tzuv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "news",
+      "enabled": true,
+      "notes": "Rolling news, very high speech ratio"
+    },
+    {
+      "id": "pbs_taipei_tw_zh",
+      "name": "Police Broadcasting Service Taipei",
+      "url": "http://stream.pbs.gov.tw:1935/live/TPS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "nan"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "traffic",
+      "enabled": true,
+      "notes": "Traffic/public service announcements; short scripted utterances"
+    },
+    {
+      "id": "chengsheng_fm104_tw_zh",
+      "name": "Cheng Sheng FM104 (正聲廣播)",
+      "url": "https://flv.ccdntech.com/live/_definst_/mp4:vod117_Live/live1/chunklist_w872521607.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "nan"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "HLS chunklist URL may need refreshing over time"
+    },
+    {
+      "id": "cnr1_cn_zh",
+      "name": "CNR-1 China National Radio News",
+      "url": "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Beijing",
+      "category": "news",
+      "enabled": true,
+      "notes": "Standard Putonghua newsreading"
+    },
+    {
+      "id": "cnr2_cn_zh",
+      "name": "CNR-2 Business Radio",
+      "url": "http://ngcdn002.cnr.cn/live/jjzs/index.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Beijing",
+      "category": "business",
+      "enabled": true,
+      "notes": "Business/finance talk"
+    },
+    {
+      "id": "phoenix_infonews_cn_zh",
+      "name": "Phoenix InfoNews (audio)",
+      "url": "http://playtv-live.ifeng.com/live/06OLEEWQKN4_audio.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin",
+        "yue"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Hong Kong",
+      "category": "news",
+      "enabled": true,
+      "notes": "TV news audio; interview-heavy, varied accents"
+    },
+    {
+      "id": "guangzhou_news_cn_yue",
+      "name": "Guangzhou News Radio",
+      "url": "http://lhttp.qingting.fm/live/4848/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Guangzhou",
+      "category": "news",
+      "enabled": true,
+      "notes": "Mainland Cantonese news, mixes in Mandarin"
+    },
+    {
+      "id": "bbc_world_service_gb_en",
+      "name": "BBC World Service",
+      "url": "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "Europe",
+      "country": "United Kingdom",
+      "country_code": "GB",
+      "city": "London",
+      "category": "news",
+      "enabled": true,
+      "notes": "British English news; wide range of interviewee accents"
+    },
+    {
+      "id": "npr_program_us_en",
+      "name": "NPR 24 Hour Program Stream",
+      "url": "http://npr-ice.streamguys1.com/live.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "region": "North America",
+      "country": "United States",
+      "country_code": "US",
+      "city": "Washington DC",
+      "category": "news",
+      "enabled": true,
+      "notes": "American English news/talk"
+    },
+    {
+      "id": "infowars_eng",
+      "name": "Infowars",
+      "url": "http://stream-mp3.infowars.com/",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Texas",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "nbc_news_radio_eng",
+      "name": "NBC News Radio",
+      "url": "http://stream.revma.ihrhls.com/zc6043",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": " ",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "lbc_london_national_stream_eng",
+      "name": "LBC London (National stream)",
+      "url": "http://media-ice.musicradio.com/LBCUKMP3Low",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "cnn_eng",
+      "name": "CNN",
+      "url": "https://tunein.cdnstream1.com/2868_96.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "radio_plus_mauritius_eng",
+      "name": "Radio Plus Mauritius",
+      "url": "https://stream.radioplus.mu:8000/radio.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "unknown",
+      "country": "Mauritius",
+      "country_code": "MU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "wai_fm_iban_mal",
+      "name": "WAI FM IBAN",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/WAI_FM_IBAN.mp3",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "ffm_mal",
+      "name": "FFM",
+      "url": "http://167.114.131.90:5968/ffm",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kuala Lumpur",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "wai_fm_bidayuh_mal",
+      "name": "WAI FM Bidayuh",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/WAI_FM_BK.mp3",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "bidayuh",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "radio_kpkt_mal",
+      "name": "Radio KPKT",
+      "url": "http://listen.kpkt.gov.my:8000/stream",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "wadah_fm_mal",
+      "name": "Wadah FM",
+      "url": "https://19183.live.streamtheworld.com/WARNA942FMAAC.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "slow_rock_90_mal",
+      "name": "Slow Rock 90'",
+      "url": "https://stream.zeno.fm/hiut6cwfoneuv",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "warna_942_radio_mal",
+      "name": "Warna 942 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/WARNA942FMAAC.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "air_malayalam_mal",
+      "name": "AIR Malayalam",
+      "url": "http://air.pc.cdn.bitgravity.com/air/live/pbaudio230/playlist.m3u8",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "Kerala",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 94kbps"
+    },
+    {
+      "id": "radio_bhojpuriya_mal",
+      "name": "Radio Bhojpuriya",
+      "url": "http://streaming.softnep.net:8143/;stream.nsv&type=mp3&volume=60",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 32kbps"
+    },
+    {
+      "id": "nasional_fm_88_5_mhz_mal",
+      "name": "Nasional FM 88,5 MHz",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/NASIONAL_FM.mp3",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "thr_gegar_pilihan_1_pantai_timur_mal",
+      "name": "THR Gegar Pilihan #1 Pantai Timur",
+      "url": "https://stream-eu-a.rcs.revma.com/cn0zcqsbv4uvv/36_1nbhrvq7qpz1h02/playlist.m3u8",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "Kelantan",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "kj_yesudas_malayalam_radio_mal",
+      "name": "KJ Yesudas Malayalam radio",
+      "url": "https://stream.zeno.fm/9x1sw687nf9uv",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "peaceradio_quran_mal",
+      "name": "PeaceRadio Quran",
+      "url": "http://stream.peaceradio.com:8000/quran/high",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "Kerala",
+      "category": "religious",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "raagam_air_24_7_mal",
+      "name": "Raagam AIR 24*7",
+      "url": "https://airhlspush.pc.cdn.bitgravity.com/httppush/hlspbaudioragam/hlspbaudioragam_Auto.m3u8",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "National",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "radio_malayalam_98_6_fm_mal",
+      "name": "Radio Malayalam 98.6 FM",
+      "url": "https://stream.zeno.fm/512rbf1e3qzuv",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "ria_897_radio_mal",
+      "name": "Ria 897 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/RIA897FMAAC.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "terengganu_fm_mal",
+      "name": "Terengganu FM",
+      "url": "https://22243.live.streamtheworld.com/TERENGGANU_FMAAC_SC",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "terengganu",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "malayalammusic_mal",
+      "name": "malayalammusic",
+      "url": "https://stream.zeno.fm/g8cx7tggb3quv.aac",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "airmalayalam_mal",
+      "name": "airmalayalam",
+      "url": "https://air.pc.cdn.bitgravity.com/air/live/pbaudio230/playlist.m3u8",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 94kbps"
+    },
+    {
+      "id": "malayalambhakthiradio_mal",
+      "name": "malayalambhakthiradio",
+      "url": "https://stream.zeno.fm/08e1vkshcc9uv",
+      "language": "malay",
+      "expected_langs": [
+        "ms",
+        "id"
+      ],
+      "region": "South Asia",
+      "country": "India",
+      "country_code": "IN",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "cnr_1_man",
+      "name": "CNR-1 中国之声",
+      "url": "http://zbbf2.ahbztv.com/live/4f3.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 224kbps"
+    },
+    {
+      "id": "cricri_chinese_service_man",
+      "name": "CRI中文环球广播·CRI chinese service",
+      "url": "http://sk.cri.cn/hyhq.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "cctv_4_man",
+      "name": "CCTV-4中文国际伴音",
+      "url": "https://piccpndali.v.myalicdn.com/audio/cctv4_2.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_man",
+      "name": "第一财经",
+      "url": "http://lhttp.qingting.fm/live/276/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Shanghai",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_man_2",
+      "name": "上海新闻广播",
+      "url": "http://lhttp.qingting.fm/live/270/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Shanghai",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "cri_can",
+      "name": "CRI世界华声",
+      "url": "http://sk.cri.cn/hxfh.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "rthk_radio_1_can",
+      "name": "RTHK Radio 1",
+      "url": "https://rthkradio1-live.akamaized.net/hls/live/2035313/radio1/master.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "ls_qingting_fm_can",
+      "name": "鹤山人民广播电台",
+      "url": "http://ls.qingting.fm/live/1286.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "voa_macau_can",
+      "name": "VOA Macau",
+      "url": "http://voa-ingest.akamaized.net/hls/live/2035206/151_124L/playlist.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 140kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can",
+      "name": "广州经济交通广播",
+      "url": "http://lhttp.qingting.fm/live/4955/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_man",
+      "name": "国际新闻",
+      "url": "https://lhttp.qtfm.cn/live/20500172/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "rfienchinois64k_ice_infomaniak_c_man",
+      "name": "新闻联播",
+      "url": "https://rfienchinois64k.ice.infomaniak.ch//rfienchinois-64.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "playtv_live_ifeng_com_man",
+      "name": "凤凰卫视中文台",
+      "url": "http://playtv-live.ifeng.com/live/06OLEGEGM4G_audio.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "cri_man",
+      "name": "CRI环球资迅广播",
+      "url": "https://sk.cri.cn/905.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "fm_96_1_man",
+      "name": "加拿大中文电台FM.96.1",
+      "url": "https://5b2959fe11444.streamlock.net/radio/fm961.stream/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "North America",
+      "country": "Canada",
+      "country_code": "CA",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "stream_pbs_gov_tw_tw",
+      "name": "警察廣播電台 - 全國治安交通網",
+      "url": "http://stream.pbs.gov.tw:1935/live/mp3:PBS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "n17a_eu_rcs_revma_com_tw",
+      "name": "九八新聞台",
+      "url": "https://n17a-eu.rcs.revma.com/pntx1639ntzuv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "60_249_186_105_tw",
+      "name": "金聲廣播電台",
+      "url": "http://60.249.186.105:9000/;",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 80kbps"
+    },
+    {
+      "id": "stream_pbs_gov_tw_tw_2",
+      "name": "警察廣播電台 - 台中台",
+      "url": "http://stream.pbs.gov.tw:1935/live/TCS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm_104_9_tw",
+      "name": "警察廣播電臺 - 全國治安交通網 FM 104.9",
+      "url": "https://stream.pbs.gov.tw/live/PBS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "1766_tw",
+      "name": "1766線上電臺-百家知識",
+      "url": "http://livestream.1766.today:1768/live1.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "fm_94_3_tw",
+      "name": "警察廣播電臺 - 臺北分臺 FM 94.3",
+      "url": "https://stream.pbs.gov.tw/live/TPS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "ai_radio_taiwan_ai_tw",
+      "name": "Ai Radio TAIWAN 台灣AI電台",
+      "url": "https://n10.rcs.revma.com/h4ta80hbqwuvv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "fm_93_1_tw",
+      "name": "警察廣播電臺 - 高雄分臺 FM 93.1",
+      "url": "https://stream.pbs.gov.tw/live/KSS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Kaohsiung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm_94_5_tw",
+      "name": "警察廣播電臺 - 臺中分臺 FM 94.5",
+      "url": "https://stream.pbs.gov.tw/live/TCS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Taichung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "am_1512_tw",
+      "name": "警察廣播電臺 - 新竹分臺 AM 1512",
+      "url": "https://stream.pbs.gov.tw/live/SCS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Hsinchu",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "am_1314_tw",
+      "name": "警察廣播電臺 - 臺南分臺 AM 1314",
+      "url": "https://stream.pbs.gov.tw/live/TNS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Tainan",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm_94_3_tw_2",
+      "name": "警察廣播電臺 - 臺東分臺 FM 94.3",
+      "url": "https://stream.pbs.gov.tw/live/TTS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Taitung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm_94_3_tw_3",
+      "name": "警察廣播電臺 - 花蓮分臺 FM 94.3",
+      "url": "https://stream.pbs.gov.tw/live/HLS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Hualien",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm_101_3_tw",
+      "name": "警察廣播電臺 - 宜蘭分臺 FM 101.3",
+      "url": "https://stream.pbs.gov.tw/live/ELS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Yilan",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "fm105_5_tw",
+      "name": "台中歡喜之聲FM105.5",
+      "url": "http://59.125.41.65:8081/",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "60_248_53_115_tw",
+      "name": "嘉義環球廣播",
+      "url": "http://60.248.53.115:8081/",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "2_tw",
+      "name": "民本電台-2",
+      "url": "https://streamak0134.akamaized.net/live0134lh-5gst/_definst_/am855/chunklist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "1_tw",
+      "name": "民本電台-1",
+      "url": "https://streamak0134.akamaized.net/live0134lh-5gst/_definst_/am1296/chunklist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "go_go104_3_tw",
+      "name": "桃園GO GO104.3",
+      "url": "https://stream.ginnet.cloud/live0119lo-p4rb/_definst_/fm1043/chunklist_w1108784103.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "elshinta_jakarta_id",
+      "name": "elshinta  jakarta",
+      "url": "https://stream-ssl.arenastreaming.com:8000/jakarta",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "cnn_indonesia_id",
+      "name": "CNN Indonesia",
+      "url": "https://live.cnnindonesia.com/livecnn/smil:cnntv/chunklist.m3u8",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 384kbps"
+    },
+    {
+      "id": "rdi_97_1_fm_jakarta_id",
+      "name": "RDI 97.1 FM Jakarta",
+      "url": "http://202.147.199.99:8000/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 192kbps"
+    },
+    {
+      "id": "hot_93_2_fm_id",
+      "name": "Hot 93.2 FM",
+      "url": "http://103.246.184.62:1935/noice_hotfm/hotfm/chunklist_w167204702.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "rri_voice_of_indonesia_id",
+      "name": "RRI Voice Of Indonesia",
+      "url": "https://stream-node0.rri.co.id/streaming/25/9125/voi.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "pro1_rri_makassar_id",
+      "name": "Pro1 RRI Makassar",
+      "url": "https://stream-node0.rri.co.id/streaming/22/9022/rrimakasarpro1.mp3",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "radio_losta_fm_blitar_89_2_mhz_id",
+      "name": "Radio Losta FM Blitar 89.2 MHz",
+      "url": "https://stream.zeno.fm/ar3nv92ahfhvv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Blitar",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "kis_95_1_fm_id",
+      "name": "Kis 95.1 FM",
+      "url": "http://103.246.184.62:1935/noice_kisfm/kisfm/chunklist_w1678859544.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "rri_pro1_banjarmasin_id",
+      "name": "RRI Pro1 Banjarmasin",
+      "url": "https://stream-node0.rri.co.id/streaming/19/9019/rribanjarmasinpro1.mp3",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Banjarmasin",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "most_radio_105_8_fm_id",
+      "name": "Most Radio 105.8 FM",
+      "url": "http://103.246.184.62:1935/noice_mostfm/mostfm/chunklist_w118038145.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "rri_pro_2_makassar_id",
+      "name": "RRI Pro 2 Makassar",
+      "url": "https://stream-node0.rri.co.id/streaming/22/9022/rrimakasarpro2.mp3",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "lbc_uk_gb",
+      "name": "LBC UK",
+      "url": "http://media-ice.musicradio.com/LBCUK",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "lbc_london_london_stream_aac_gb",
+      "name": "LBC London (London stream) AAC",
+      "url": "http://media-sov.musicradio.com/LBCLondon",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "lbc_london_news_gb",
+      "name": "LBC London News",
+      "url": "http://media-ice.musicradio.com/LBC1152",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "bbc_radio_4_128k_gb",
+      "name": "BBC Radio 4 (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "lbc_london_london_stream_mp3_gb",
+      "name": "LBC London (London stream) MP3",
+      "url": "http://media-ice.musicradio.com/LBCLondonMP3Low",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "bbc_news_hd_720p_gb",
+      "name": "BBC News HD (720P)",
+      "url": "https://vs-hls-push-ww-live.akamaized.net/x=4/i=urn:bbc:pips:service:bbc_news_channel_hd/t=3840/v=pv14/b=5070016/main.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "England",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "bbc_radio_5_live_128k_gb",
+      "name": "BBC Radio 5 Live (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_89021708/live/ww/bbc_radio_five_live/bbc_radio_five_live.isml/bbc_radio_five_live-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "gbnews_gb",
+      "name": "GBNews",
+      "url": "http://listen-gbnews.sharp-stream.com/gbnews.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "bbc_world_service_gb",
+      "name": "BBC World Service",
+      "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service_east_asia",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 56kbps"
+    },
+    {
+      "id": "virgin_radio_uk_gb",
+      "name": "Virgin Radio UK",
+      "url": "https://radio.virginradio.co.uk/stream",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London, England",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lbc_news_gb",
+      "name": "LBC News",
+      "url": "https://media-ssl.musicradio.com/LBCNewsUK",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "bbc_live_news_128k_gb",
+      "name": "BBC Live News (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_53367543/live/ww/bbc_sounds_news/bbc_sounds_news.isml/bbc_sounds_news-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "bbc_radio_4_gb",
+      "name": "BBC Radio 4",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio=320000.norewind.m3u8",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "talksport_gb",
+      "name": "talkSPORT",
+      "url": "https://radio.talksport.com/stream",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 63kbps"
+    },
+    {
+      "id": "bbc_radio_london_128k_gb",
+      "name": "BBC Radio London (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_98137350/live/ww/bbc_london/bbc_london.isml/bbc_london-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "England",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "gb_news_uk_48k_eaac_gb",
+      "name": "GB News (UK) 48k eAAC+",
+      "url": "http://listen-gbnews.sharp-stream.com/gbnews.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "bbc_radio_scotland_128k_gb",
+      "name": "BBC Radio Scotland (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_43322914/live/ww/bbc_radio_scotland_fm/bbc_radio_scotland_fm.isml/bbc_radio_scotland_fm-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Scotland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "times_radio_gb",
+      "name": "Times Radio",
+      "url": "https://timesradio.wireless.radio/stream",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 127kbps"
+    },
+    {
+      "id": "bbc_for_australasia_gb",
+      "name": "BBC for Australasia",
+      "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service_australasia",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 56kbps"
+    },
+    {
+      "id": "bbc_world_service_128k_gb",
+      "name": "BBC World Service (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_87948813/live/ww/bbc_world_service/bbc_world_service.isml/bbc_world_service-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "lbc_radio_gb",
+      "name": "LBC Radio",
+      "url": "http://media-sov.musicradio.com/LBC973MP3Low",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "rthk_radio_1_hk",
+      "name": "RTHK Radio 1",
+      "url": "http://stm1.rthk.hk/radio1",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "axr_hong_kong_hk",
+      "name": "AXR Hong Kong",
+      "url": "http://hongkongstream.axr.online/",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "fing_radio_hk",
+      "name": "Fing Radio",
+      "url": "https://bluesfan.stream.laut.fm/bluesfan?t302=2020-11-06_13-46-59&uuid=28a2f040-51e1-44fe-899f-3519cbd5d4e9",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "rthkradiopth_live_akamaized_net_hk",
+      "name": "香港普通话台",
+      "url": "https://rthkradiopth-live.akamaized.net/hls/live/2040082/radiopth/master.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "rthkaudio6_lh_akamaihd_net_hk",
+      "name": "香港普通话台",
+      "url": "https://rthkaudio6-lh.akamaihd.net/i/radiopth_1@355869/index_56_a-p.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "metro_plus_1044_am_hk",
+      "name": "Metro Plus 1044 AM",
+      "url": "http://162.220.162.10:8011/stream",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong, SAR of China",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "rthk_radio_3_hk",
+      "name": "RTHK Radio 3",
+      "url": "https://rthkradio3-live.akamaized.net/hls/live/2040079/radio3/master.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "1603884249_rsc_cdn77_org_hk",
+      "name": "香港新城电台知讯台",
+      "url": "https://1603884249.rsc.cdn77.org/1603884249/index.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 100kbps"
+    },
+    {
+      "id": "rthkradio1_live_akamaized_net_hk",
+      "name": "香港電台第一台",
+      "url": "https://rthkradio1-live.akamaized.net/hls/live/2035313/radio1/index_64_a.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "Hong Kong",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "universal_health_radio_hk",
+      "name": "Universal Health Radio (粵語)",
+      "url": "https://radio.universalhealthradio.org/uhr-yue.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "abc_newsradio_mp3_au",
+      "name": "ABC NewsRadio MP3",
+      "url": "http://abc.streamguys1.com/live/newsradio/icecast.audio",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 56kbps"
+    },
+    {
+      "id": "abc_radio_national_aac_au",
+      "name": "ABC Radio National AAC+",
+      "url": "http://abc.streamguys1.com/live/rnnsw/icecast.audio",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 56kbps"
+    },
+    {
+      "id": "sky_news_australia_radio_au",
+      "name": "Sky News Australia Radio",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/NOVA_SKYNEWSAAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Sydney NSW",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "abc_radio_sydney_au",
+      "name": "ABC Radio Sydney",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038302/localsydney/masterhq.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Sydney NSW",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 115kbps"
+    },
+    {
+      "id": "abc_local_radio_91_7_gold_coast__au",
+      "name": "ABC Local Radio 91.7 Gold Coast, QLD (MP3)",
+      "url": "http://abc.streamguys1.com/live/localgoldcoast/icecast.audio",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Queensland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 56kbps"
+    },
+    {
+      "id": "island_fm_whitsundays_88_0mhz_ai_au",
+      "name": "Island FM Whitsundays 88.0MHz Airlie Beach Central Queensland",
+      "url": "https://onlineradiobox.com/json/au/islandwhitsundays/play?platform=web",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Queensland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "3aw_melbourne_693_am_mp3_au",
+      "name": "3AW - Melbourne - 693 AM (MP3)",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/3AW.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Melbourne VIC",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "abc_radio_australia_au",
+      "name": "ABC Radio Australia",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038266/ramulti/masterhq.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 115kbps"
+    },
+    {
+      "id": "3aw_693_melbourne_vic_australia__au",
+      "name": "3AW 693  Melbourne, VIC, Australia Talk AM 693",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/3AW.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Melbourne",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "2sm_srn_sydney_au",
+      "name": "2SM SRN Sydney",
+      "url": "https://cast4.asurahosting.com/proxy/2sm1269/stream",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "6pr_perth_882_am_mp3_au",
+      "name": "6PR - Perth - 882 AM (MP3)",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/6PR.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Perth WA",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "abc_radio_melbourne_au",
+      "name": "ABC Radio Melbourne",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038300/localmelbourne/masterhq.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Melbourne VIC",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 115kbps"
+    },
+    {
+      "id": "4bc_brisbane_882_am_mp3_au",
+      "name": "4BC - Brisbane - 882 AM (MP3)",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/4BC.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Brisbane QLD",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "biloela_4brz_89_7mhz_fm_the_bree_au",
+      "name": "Biloela 4BRZ 89.7MHz FM The Breeze Central Queensland",
+      "url": "https://s8.yesstreaming.net:17065/BrzCNQ",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Biloela Queensland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 64kbps"
+    },
+    {
+      "id": "abc_radio_national_live_20220701_au",
+      "name": "ABC Radio National Live 20220701",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038318/rnnsw/masterhq.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Sydney NSW",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 115kbps"
+    },
+    {
+      "id": "4k1g_107_1fm_tatsicm_indigenous__au",
+      "name": "4K1G 107.1FM TATSICM Indigenous Community Radio Townsville",
+      "url": "https://usa4.fastcast4u.com/proxy/4k1g?mp=/stream",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Queensland Townsville",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "big_hits_radio_qld_townsville_no_au",
+      "name": "Big Hits Radio QLD Townsville North Queensland 20220701",
+      "url": "https://onlineradiobox.com/json/au/bighits/play?platform=web",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Queensland Townsville",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 320kbps"
+    },
+    {
+      "id": "abc_radio_national_qld_hls_au",
+      "name": "ABC Radio National QLD HLS",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038353/rnqld/index.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 115kbps"
+    },
+    {
+      "id": "cna_938_live_singapore_sg",
+      "name": "CNA 938 Live Singapore",
+      "url": "http://28383.live.streamtheworld.com/938NOW_PREM_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "987fm_sg",
+      "name": "987FM",
+      "url": "https://22393.live.streamtheworld.com/987FM_PREM.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "axr_singapore_sg",
+      "name": "AXR Singapore",
+      "url": "http://singaporestream.axr.online/",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "cna_938_sg",
+      "name": "CNA 938",
+      "url": "https://22893.live.streamtheworld.com/938NOW_SC",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "yes_933_radio_sg",
+      "name": "YES 933 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/YES933AAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "love_972_radio_sg",
+      "name": "Love 972 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FMAAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "jia_883_radio_sg",
+      "name": "Jia 883 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Bukit Timah",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 96kbps"
+    },
+    {
+      "id": "ufm_100_3_radio_sg",
+      "name": "UFM 100.3 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Toa Payoh",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "capital_958_radio_sg",
+      "name": "Capital 958 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FMAAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "class_95_radio_sg",
+      "name": "Class 95 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/CLASS95AAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "sph_963_radio_sg",
+      "name": "SPH 963 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/HAO_963AAC.aac",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Toa Payoh",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "gold_905_radio_sg",
+      "name": "Gold 905 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/GOLD905AAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "channel_news_asia_tv_sg",
+      "name": "Channel News Asia TV",
+      "url": "http://d2e1asnsl7br7b.cloudfront.net/7782e205e72f43aeb4a48ec97f66ebbe/index_5.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "oli_968_radio_sg",
+      "name": "Oli 968 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/OLI968FMAAC.aac",
+      "language": "tamil",
+      "expected_langs": [
+        "ta"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "symphony_924_radio_sg",
+      "name": "Symphony 924 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/SYMPHONY924AAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "mediacorp_987_radio_sg",
+      "name": "Mediacorp 987 Radio",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/987FMAAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "Singapore",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 48kbps"
+    },
+    {
+      "id": "power_98_love_songs_sg",
+      "name": "Power 98 Love Songs",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/POWER98_LOVESONGS.mp3",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "one_fm_sg",
+      "name": "ONE FM",
+      "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/one_FM_913AAC.aac?dist=radiosingaporeapp",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "radio_marti_us",
+      "name": "Radio Marti",
+      "url": "https://ocb01.akacast.akamaistream.net/7/365/437903/v1/ibb.akacast.akamaistream.net/ocb01",
+      "language": "spanish",
+      "expected_langs": [
+        "es"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Florida",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "fox_news_radio_us",
+      "name": "Fox News Radio",
+      "url": "https://live.amperwave.net/direct/foxnewsradio-foxnewsradioaac-imc?source=fnr.web",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "msnbc_us",
+      "name": "MSNBC",
+      "url": "https://tunein.cdnstream1.com/3511_96.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "wbbr_1130_bloomberg_radio_new_yo_us",
+      "name": "WBBR 1130 \"Bloomberg Radio\" New York, NY",
+      "url": "http://17573.live.streamtheworld.com/WBBRAMAAC_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "New York",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "truckers_radio_usa_us",
+      "name": "Truckers Radio USA",
+      "url": "http://streamer.radio.co/s81d30349a/low",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Texas",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 64kbps"
+    },
+    {
+      "id": "npr_newscast_us",
+      "name": "NPR Newscast",
+      "url": "http://pd.npr.org/anon.npr-mp3/npr/news/newscast.mp3",
+      "language": "unknown",
+      "expected_langs": [],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "bloomberg_99_1_105_7_hd2_us",
+      "name": "Bloomberg 99.1/105.7 HD2",
+      "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WBBRDCAAC.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Bowie MD",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "cnn_international_audio_us",
+      "name": "CNN International Audio",
+      "url": "https://tunein.cdnstream1.com/3519_96.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Atlanta GA",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 95kbps"
+    },
+    {
+      "id": "npr_24_hour_program_stream_us",
+      "name": "NPR 24 Hour Program Stream",
+      "url": "http://npr-ice.streamguys1.com/live.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 64kbps"
+    },
+    {
+      "id": "wxlw_950_freedom_95_indianapolis_us",
+      "name": "WXLW 950 \"Freedom 95\" Indianapolis, IN",
+      "url": "http://ice24.securenetsystems.net/WFDM",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Indiana",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 32kbps"
+    },
+    {
+      "id": "infowars_aac_stream_us",
+      "name": "Infowars AAC Stream",
+      "url": "http://streams.infowars.com/alexjonesshow-aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Texas",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "cbs_news_us",
+      "name": "CBS News",
+      "url": "https://cbsn-us.cbsnstream.cbsnews.com/out/v1/55a8648e8f134e82a470f83d562deeca/master.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 273kbps"
+    },
+    {
+      "id": "radiokest_serverroom_us_us",
+      "name": "美国中文电台-旧金山",
+      "url": "http://radiokest.serverroom.us:6670/;?type=http&nocache=3295",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "San Francisco",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 48kbps"
+    },
+    {
+      "id": "wnyc_93_9_fm_us",
+      "name": "WNYC 93.9 FM",
+      "url": "http://fm939.wnyc.org/wnycfm.aac",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "New York",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "wcsp_90_1_c_span_radio_washingto_us",
+      "name": "WCSP 90.1 \"C-SPAN Radio\" Washington, DC",
+      "url": "http://29327.live.streamtheworld.com/CSPANRADIO_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Washington, DC",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 40kbps"
+    },
+    {
+      "id": "kxparadio_serverroom_us_us",
+      "name": "美国中文电台-西雅图",
+      "url": "http://kxparadio.serverroom.us:5852/stream.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Seattle Washington",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "know_91_1_minnesota_public_radio_us",
+      "name": "KNOW 91.1 Minnesota Public Radio News - Minneapolis-St. Paul, MN",
+      "url": "http://nis.stream.publicradio.org/nis.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "Minnesota",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "bloomberg_am_new_york_ny_us",
+      "name": "Bloomberg AM New York, NY",
+      "url": "http://26413.live.streamtheworld.com/WBBRNYAAC_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "New York NY",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "replay_news_bahasa_indonesia_ind",
+      "name": "REPLAY NEWS - Bahasa Indonesia",
+      "url": "https://replaynewsin.ice.infomaniak.ch/replaynewsin-128.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "sonora_fm_92_jakarta_ind",
+      "name": "Sonora FM 92 Jakarta",
+      "url": "https://sonora-radio.arenastreaming.com/8130/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "gajahmada_fm_semarang_ind",
+      "name": "Gajahmada FM Semarang",
+      "url": "https://server.radioimeldafm.co.id/radio/8040/gajahmadafm",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jawa Tengah",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "rri_pro_3_palembang_ind",
+      "name": "RRI Pro 3 Palembang",
+      "url": "https://stream-node0.rri.go.id/streaming/14/9014/kbrn.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Palembang",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "most_1058_ind",
+      "name": "Most 1058",
+      "url": "https://ic.mari.co.id:8443/mostfm",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "galau_jikan_fm_indonesia_ind",
+      "name": "Galau Jikan FM - Indonesia",
+      "url": "https://radio.gjfm.my.id/listen/gjfm/siaran",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC 80kbps"
+    },
+    {
+      "id": "amandit_93_9_fm_ind",
+      "name": "Amandit 93.9 FM",
+      "url": "https://b.alhastream.com:5035/radio",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Kalimantan Selatan",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC 320kbps"
+    },
+    {
+      "id": "radio_bola_ind",
+      "name": "Radio Bola",
+      "url": "https://live.radiobola.co.id/listen/radiobola/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "i_radio_jakarta_ind",
+      "name": "I-Radio Jakarta",
+      "url": "http://stream.radiojar.com/4ywdgup3bnzuv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "wijaya_fm_103_5_fm_surabaya_ind",
+      "name": "Wijaya FM 103.5 FM Surabaya",
+      "url": "http://wijayafm.onlivestreaming.net:9880/stream?",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jawa Timur",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "89_2_fm_jakarta_campur_sari_ind",
+      "name": "89.2 FM Jakarta, Campur sari",
+      "url": "https://a8.siar.us/listen/campursari/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "hardrock_87_6_fm_jakarta_ind",
+      "name": "Hardrock 87.6 FM Jakarta",
+      "url": "http://stream.radiojar.com/7csmg90fuqruv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "iradio_fm_ind",
+      "name": "Iradio FM",
+      "url": "http://n03.radiojar.com/4ywdgup3bnzuv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "cosmopolitan_90_4_fm_jakarta_ind",
+      "name": "Cosmopolitan 90.4 FM Jakarta",
+      "url": "http://stream.radiojar.com/u7d8heq3bnzuv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "suara_soneta_ind",
+      "name": "Suara Soneta",
+      "url": "https://a2.siar.us//listen//suarasoneta//radio.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Banyuwangi",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "radio_sholawat_ind",
+      "name": "Radio Sholawat",
+      "url": "https://stream.zeno.fm/us5bsznu3rptv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Surabaya",
+      "category": "religious",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "andika_fm_kediri_ind",
+      "name": "Andika FM Kediri",
+      "url": "http://andikafm.onlivestreaming.net:1057/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Kediri",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "brava_radio_103_8_fm_jakarta_ind",
+      "name": "Brava Radio 103.8 FM Jakarta",
+      "url": "http://stream.radiojar.com/5k7t0rq3bnzuv",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "campursari_fm_jakarta_ind",
+      "name": "Campursari FM Jakarta",
+      "url": "https://streaming.campursarifm.com/listen/campursari/campursari892",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 64kbps"
+    },
+    {
+      "id": "967_can",
+      "name": "中山综合广播·新锐967",
+      "url": "https://lhttp.qingting.fm/live/1277/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_2",
+      "name": "花都人民广播电台",
+      "url": "https://lhttp.qingting.fm/live/1263/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_3",
+      "name": "增城人民广播电台",
+      "url": "http://lhttp.qingting.fm/live/20211702/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_can",
+      "name": "英德综合广播",
+      "url": "https://lhttp.qtfm.cn/live/5022392/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_4",
+      "name": "恩平人民广播电台",
+      "url": "https://lhttp.qingting.fm/live/20701/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_5",
+      "name": "清远综合广播",
+      "url": "http://lhttp.qingting.fm/live/15318668/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_6",
+      "name": "茂名综合广播",
+      "url": "http://lhttp.qingting.fm/live/20500088/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "live_ximalaya_com_can",
+      "name": "肇庆综合广播",
+      "url": "https://live.ximalaya.com/radio-first-page-app/live/2892/64.m3u8?transcode=ts",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_can_2",
+      "name": "阳江综合广播",
+      "url": "https://lhttp.qtfm.cn/live/15318429/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can_7",
+      "name": "广州汽车音乐电台金曲音乐广播",
+      "url": "http://lhttp.qingting.fm/live/20192/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_can_3",
+      "name": "广东新闻广播",
+      "url": "https://lhttp.qtfm.cn/live/1254/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_hw_qtfm_cn_can",
+      "name": "江门综合广播",
+      "url": "https://lhttp-hw.qtfm.cn/live/1282/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "2cr_australia_chinese_radio_can",
+      "name": "2CR Australia Chinese Radio",
+      "url": "https://streaming.shoutcast.com/2cr-chinese-radio",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Oceania",
+      "country": "Australia",
+      "country_code": "AU",
+      "city": "Sydney NSW",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_can_4",
+      "name": "广州市番禺区广播电台",
+      "url": "https://lhttp.qtfm.cn/live/20212427/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "record_fm_100_3_macau_can",
+      "name": "Record FM 100.3 Macau",
+      "url": "https://nl.digitalrm.pt:8028/stream",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "rthk_radio_5_can",
+      "name": "RTHK Radio 5",
+      "url": "https://rthkradio5-live.akamaized.net/hls/live/2040081/radio5/master.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "fm90_6_radio_chinese_can",
+      "name": "新西兰中文广播电台 FM90.6 Radio Chinese",
+      "url": "https://s26.myradiostream.com:20274/listen.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Oceania",
+      "country": "New Zealand",
+      "country_code": "NZ",
+      "city": "Auckland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "cnr_14_can",
+      "name": "CNR-14 香港之声",
+      "url": "http://ngcdn002.cnr.cn/live/xgzs/index.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "kvto_am1400_fm93_7_can",
+      "name": "KVTO AM1400 FM93.7 旧金山湾区中文电台",
+      "url": "https://us2.maindigitalstream.com/ssl/KVTO",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "North America",
+      "country": "The United States Of America",
+      "country_code": "US",
+      "city": "San Francisco CA",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "cnr_14_can_2",
+      "name": "CNR-14 香港之聲",
+      "url": "https://satellitepull.cnr.cn/live/wxxgzs/playlist.m3u8?wsSession=5849bb6c90cf7fc1a7e3eae9-174908181231216&wsIPSercert=f7b6cfa8467acd0836b62cf14aa786d3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "lhttp_hw_qtfm_cn_can_2",
+      "name": "肇庆高新之声",
+      "url": "https://lhttp-hw.qtfm.cn/live/20500213/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lhttp_hw_qtfm_cn_can_3",
+      "name": "江门旅游之声",
+      "url": "https://lhttp-hw.qtfm.cn/live/1283/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "radiopull_radiofoshan_com_cn_can",
+      "name": "佛山顺德广播",
+      "url": "https://radiopull.radiofoshan.com.cn/live/1400820947_BSID_44_audio.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Kwangtung",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "946_can",
+      "name": "佛山电台真爱946",
+      "url": "https://radiopull.radiofoshan.com.cn/live/1400389414_BSID_46_audio.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Guangdong",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "rthk_radio_8_can",
+      "name": "RTHK Radio 8 央廣粵港澳大灣區之聲",
+      "url": "https://rthkradiocmgrgb-live.akamaized.net/hls/live/2046112/radiocmgrgb/master.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "rthk_radio_6_can",
+      "name": "RTHK Radio 6 央廣香港之聲",
+      "url": "https://rthkradiocnrhk-live.akamaized.net/hls/live/2046111/radiocnrhk/master.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "Hong Kong",
+      "country_code": "HK",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC 70kbps"
+    },
+    {
+      "id": "rthk_radio_1_can_2",
+      "name": "RTHK Radio-1",
+      "url": "http://stm.rthk.hk/radio1",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Hong Kong",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "rri_pro_2_92_1_fm_tanjungpinang_ind",
+      "name": "RRI Pro 2 92.1 FM Tanjungpinang",
+      "url": "https://stream-node2.rri.co.id/streaming/21/9221/rritjpinangpro2.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Kepulauan Riau",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "radio_swara_semarang_ind",
+      "name": "Radio Swara Semarang",
+      "url": "https://server.radioimeldafm.co.id/radio/8010/swarasemarang",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Semarang",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 112kbps"
+    },
+    {
+      "id": "rri_pro_1_tanjungpinang_ind",
+      "name": "RRI Pro 1 Tanjungpinang",
+      "url": "https://stream-node2.rri.co.id/streaming/21/9221/rritjpinangpro1.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "rri_pro_1_bandung_ind",
+      "name": "RRI Pro 1 Bandung",
+      "url": "https://stream-node0.rri.co.id/streaming/15/9015/rribandungpro1.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "rri_pro_4_ambon_ind",
+      "name": "RRI Pro 4 Ambon",
+      "url": "https://stream-node2.rri.co.id/streaming/15/9315/rriambonpro4.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "rri_pro_4_101_3_fm_tanjungpinang_ind",
+      "name": "RRI Pro 4 101,3 FM Tanjungpinang",
+      "url": "https://stream-node2.rri.co.id/streaming/21/9221/rritjpinangpro4.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Kepulauan Riau",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "pas_fm_jakarta_ind",
+      "name": "PAS FM Jakarta",
+      "url": "https://i.klikhost.com/8266/stream",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "rri_pro_1_kupang_ind",
+      "name": "RRI Pro 1 - Kupang",
+      "url": "https://stream-node2.rri.co.id/streaming/13/9213/rrikupangpro1.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Kupang",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "rri_pro_1_jakarta_91_2_fm_ind",
+      "name": "RRI Pro 1 Jakarta 91.2 FM",
+      "url": "http://stream-node1.rri.co.id/streaming/25/9025/rrijakartapro1.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "rri_pro_1_jakarta_91_2_fm_ind_2",
+      "name": "RRI Pro 1 Jakarta 91.2 FM",
+      "url": "https://stream-node1.rri.co.id/streaming/25/9025/rrijakartapro1.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "rri_pro_2_bandung_ind",
+      "name": "RRI Pro 2 Bandung",
+      "url": "https://stream-node0.rri.co.id/streaming/15/9015/rribandungpro2.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 64kbps"
+    },
+    {
+      "id": "sonora_fm_bandung_ind",
+      "name": "Sonora FM Bandung",
+      "url": "https://streamingv2.shoutcast.com/sonora-bandung",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ms"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "zbs_zodiak_fm_eng",
+      "name": "ZBS Zodiak FM",
+      "url": "https://ice31.securenetsystems.net/0079",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "unknown",
+      "country": "Malawi",
+      "country_code": "MW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 32kbps"
+    },
+    {
+      "id": "ujyaalo_90_network_eng",
+      "name": "Ujyaalo 90 Network",
+      "url": "http://stream.zenolive.com/wtuvp08xq1duv",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "South Asia",
+      "country": "Nepal",
+      "country_code": "NP",
+      "city": "Bagmati",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "cfrb_news_talk_1010_toronto_on_eng",
+      "name": "CFRB News/Talk 1010 (Toronto, ON)",
+      "url": "http://18233.live.streamtheworld.com:3690/CFRBAMAAC_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "North America",
+      "country": "Canada",
+      "country_code": "CA",
+      "city": "Ontario",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 56kbps"
+    },
+    {
+      "id": "702_johannesburg_eng",
+      "name": "702 Johannesburg",
+      "url": "http://28033.live.streamtheworld.com:3690/FM702_SC",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Africa",
+      "country": "South Africa",
+      "country_code": "ZA",
+      "city": "Gauteng",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "rnz_national_mp3_eng",
+      "name": "RNZ National MP3",
+      "url": "http://radionz-ice.streamguys.com/national.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Oceania",
+      "country": "New Zealand",
+      "country_code": "NZ",
+      "city": "Auckland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "rtp_macau_97_1_fm_man",
+      "name": "RTP Macau - 97.1 FM",
+      "url": "https://radiocast.rtp.pt/antena1madeira80a.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "yw_city_radio_macau_954_am_man",
+      "name": "YW City Radio - Macau 954 AM",
+      "url": "https://lhttp.qingting.fm/live/1259/64k.mp3?app_id=web",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "classical_fm_97_7_man",
+      "name": "Classical 古典音樂台 FM 97.7",
+      "url": "http://59.120.88.155:8000/live.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "classical",
+      "enabled": true,
+      "notes": "radio-browser MP3 192kbps"
+    },
+    {
+      "id": "radio_maria_chinese_man",
+      "name": "Radio Maria Chinese",
+      "url": "https://onair7.xdevel.com/proxy/xautocloud_nwct_1310?mp=/;stream/",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "",
+      "category": "religious",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "singapore_chinese_pop_yes_fm_933_man",
+      "name": "Singapore Chinese POP YES FM 933",
+      "url": "https://22893.live.streamtheworld.com/YES933_SC?dist=radiosingapore",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Singapore",
+      "country_code": "SG",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 96kbps"
+    },
+    {
+      "id": "rthk_putonghua_channel_man",
+      "name": "RTHK Putonghua Channel",
+      "url": "http://stm.rthk.hk/radiopth",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Hong Kong",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "eight_fm_man",
+      "name": "Eight无限 FM",
+      "url": "https://stream.rcs.revma.com/qp0xrd9mtd3vv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "lhttp_qtfm_cn_man_2",
+      "name": "昆明汽车广播",
+      "url": "https://lhttp.qtfm.cn/live/1936/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "China",
+      "country_code": "CN",
+      "city": "Yunnan",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "chkt_1430_fairchild_radio_toront_man",
+      "name": "CHKT 1430 \"Fairchild Radio\" Toronto, ON",
+      "url": "https://5b2959fe11444.streamlock.net/radio/am1430.stream/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "North America",
+      "country": "Canada",
+      "country_code": "CA",
+      "city": "Ontario",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 50kbps"
+    },
+    {
+      "id": "cityplus_fm_man",
+      "name": "CITYPlus FM",
+      "url": "https://stream.rcs.revma.com/9ykdmcawe1bwv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Southeast Asia",
+      "country": "Malaysia",
+      "country_code": "MY",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "lotus_fm_macau_hd_97_4_fm_man",
+      "name": "Lotus FM Macau HD - 97.4 FM",
+      "url": "https://lhttp.qtfm.cn/live/20533/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "lotus_macau_radio_1062_am_man",
+      "name": "Lotus Macau Radio - 1062 AM",
+      "url": "https://lhttp.qtfm.cn/live/20133/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn"
+      ],
+      "region": "Greater China",
+      "country": "Macao",
+      "country_code": "MO",
+      "city": "Macao, SAR of China",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 0kbps"
+    },
+    {
+      "id": "bbc_live_news_48k_eng",
+      "name": "BBC Live News (48k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_53367543/live/ww/bbc_sounds_news/bbc_sounds_news.isml/bbc_sounds_news-audio%3d48000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "u105_eng",
+      "name": "U105",
+      "url": "http://gbradio.cdn.tibus.net/U105?ref=rf",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Northern Ireland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 127kbps"
+    },
+    {
+      "id": "bbc_tv_eng",
+      "name": "BBC tv",
+      "url": "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service?s=1619733260&e=1619747660&h=f8bc47f18c4b24de16cf2efa7951f91d",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London, England",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 56kbps"
+    },
+    {
+      "id": "gen_x_radio_eng",
+      "name": "Gen X Radio",
+      "url": "https://s2.radio.co/sf25229e16/listen",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Suffolk",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 320kbps"
+    },
+    {
+      "id": "bbc_radio_ulster_128k_eng",
+      "name": "BBC Radio Ulster (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_31244774/live/ww/bbc_radio_ulster/bbc_radio_ulster.isml/bbc_radio_ulster-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Northern Ireland",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "hot_radio_eng",
+      "name": "Hot Radio",
+      "url": "https://stream1.hippynet.co.uk/stream/hotradio/dorset",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Dorset",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 160kbps"
+    },
+    {
+      "id": "radio_le_mans_rs1_eng",
+      "name": "Radio Le Mans RS1",
+      "url": "http://tx.sharp-stream.com/icecast.php?i=radioshow.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "news_radio_uk_eng",
+      "name": "News Radio UK",
+      "url": "https://stream.aiir.com/clcb6m0k9shvv",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    },
+    {
+      "id": "bbc_radio_london_96k_nonuk_eng",
+      "name": "BBC Radio London (96k nonuk)",
+      "url": "http://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/audio_syndication_low_sbr_v1/ak/bbc_london.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "England",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 101kbps"
+    },
+    {
+      "id": "bbc_radio_4_eng",
+      "name": "BBC Radio 4",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_55057080/live/ww/bbc_radio_fourfm/bbc_radio_fourfm.isml/bbc_radio_fourfm-audio=128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "bbc_radio_wales_128k_eng",
+      "name": "BBC Radio Wales (128k)",
+      "url": "http://as-hls-ww-live.akamaized.net/pool_97517794/live/ww/bbc_radio_wales_fm/bbc_radio_wales_fm.isml/bbc_radio_wales_fm-audio%3d128000.norewind.m3u8",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Wales",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "radio_le_mans_rs2_eng",
+      "name": "Radio Le Mans RS2",
+      "url": "http://tx.sharp-stream.com/icecast.php?i=radioshow2.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "radio_le_mans_rs3_eng",
+      "name": "Radio Le Mans RS3",
+      "url": "http://tx.sharp-stream.com/icecast.php?i=radioshow3.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 64kbps"
+    },
+    {
+      "id": "radio_six_international_eng",
+      "name": "Radio Six International",
+      "url": "http://www.radiosix.com/radiosix.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Scotland",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "replay_news_english_news_radio_e_eng",
+      "name": "REPLAY NEWS - English           News radio every 5 minutes",
+      "url": "https://replaynewsen.ice.infomaniak.ch/replaynewsen-128.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Lancashire",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "radio_northwich_eng",
+      "name": "Radio Northwich",
+      "url": "https://stream.radio.co/s98163f694/listen",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Cheshire",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_80s_eng",
+      "name": "Heart 80s",
+      "url": "https://media-ssl.musicradio.com/Heart80sMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_70s_eng",
+      "name": "Heart 70s",
+      "url": "https://media-ssl.musicradio.com/Heart70sMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_90s_eng",
+      "name": "Heart 90s",
+      "url": "https://media-ssl.musicradio.com/Heart90sMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_uk_eng",
+      "name": "Heart UK",
+      "url": "http://media-ice.musicradio.com/HeartUKMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_south_wales_eng",
+      "name": "Heart South Wales",
+      "url": "https://media-ssl.musicradio.com/HeartSouthWalesMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Wales",
+      "category": "talk",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "classic_fm_uk_eng",
+      "name": "Classic FM UK",
+      "url": "http://ice-the.musicradio.com/ClassicFMMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "classical",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "radio_caroline_eng",
+      "name": "Radio Caroline",
+      "url": "http://78.129.202.200:8040/;",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "capital_fm_london_eng",
+      "name": "Capital FM London",
+      "url": "http://media-ice.musicradio.com/CapitalMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_london_106_2_mp3_eng",
+      "name": "Heart London 106.2 [MP3]",
+      "url": "http://ice-sov.musicradio.com/HeartLondonMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "smooth_radio_eng",
+      "name": "Smooth Radio",
+      "url": "http://media-the.musicradio.com/SmoothEastMids",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Nottinghamshire",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "bbc_world_service_eng",
+      "name": "BBC World Service",
+      "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 56kbps"
+    },
+    {
+      "id": "classic_fm_eng",
+      "name": "Classic FM",
+      "url": "http://media-ice.musicradio.com/ClassicFMMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "classical",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "tmm_2_eng",
+      "name": "TMM 2",
+      "url": "https://listen-msmn.sharp-stream.com/nme2.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "Camden",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "radiox_uk_eng",
+      "name": "RadioX UK",
+      "url": "http://icecast.thisisdax.com/RadioXUKMP3",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "",
+      "category": "mixed",
+      "enabled": true,
+      "notes": "radio-browser MP3 128kbps"
+    },
+    {
+      "id": "heart_london_106_2_aac_eng",
+      "name": "Heart London 106.2 [AAC]",
+      "url": "http://media-ice.musicradio.com/HeartLondon",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "music",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    },
+    {
+      "id": "classic_fm_uk_eng_2",
+      "name": "Classic FM UK",
+      "url": "http://media-the.musicradio.com/ClassicFM",
+      "language": "english",
+      "expected_langs": [
+        "en"
+      ],
+      "region": "Europe",
+      "country": "The United Kingdom Of Great Britain And Northern Ireland",
+      "country_code": "GB",
+      "city": "London",
+      "category": "classical",
+      "enabled": true,
+      "notes": "radio-browser AAC 48kbps"
+    }
+  ]
+}

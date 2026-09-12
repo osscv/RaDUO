@@ -1,0 +1,152 @@
+{
+  "stations": [
+    {
+      "id": "rri_pro_3_kbrn_ind",
+      "name": "RRI Pro 3 KBRN",
+      "url": "https://stream-node0.rri.co.id/streaming/14/9014/kbrn.mp3",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC+ 128kbps"
+    },
+    {
+      "id": "gen_98_7_fm_jakarta_ind",
+      "name": "Gen 98.7 FM Jakarta",
+      "url": "http://103.246.184.62:1935/noice_genfm/genfm/chunklist_w279187457.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "88_0_mustang_fm_jakarta_ind",
+      "name": "88.0  Mustang FM Jakarta",
+      "url": "http://103.246.184.62:1935/noice_mustangfm/mustangfm/chunklist.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "jak_101_fm_ind",
+      "name": "Jak 101 FM",
+      "url": "http://103.246.184.62:1935/noice_jakfm/jakfm/chunklist_w1246572933.m3u8",
+      "language": "indonesian",
+      "expected_langs": [
+        "id",
+        "ind",
+        "indonesian"
+      ],
+      "region": "Southeast Asia",
+      "country": "Indonesia",
+      "country_code": "ID",
+      "city": "DKI Jakarta",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "stream_ginnet_cloud_tai",
+      "name": "臺北電台",
+      "url": "https://stream.ginnet.cloud/live0130lo-yfyo/_definst_/fm/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 322kbps"
+    },
+    {
+      "id": "fm104_tai",
+      "name": "正聲廣播電台FM104",
+      "url": "https://flv.ccdntech.com/live/_definst_/mp4:vod117_Live/live1/chunklist_w872521607.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "Taipei",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser UNKNOWN 0kbps"
+    },
+    {
+      "id": "stream_pbs_gov_tw_tai",
+      "name": "警察廣播電台 - 台北台",
+      "url": "http://stream.pbs.gov.tw:1935/live/TPS/playlist.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 128kbps"
+    },
+    {
+      "id": "n03_rcs_revma_com_tai",
+      "name": "中廣新聞網",
+      "url": "https://n03.rcs.revma.com/78fm9wyy2tzuv",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "region": "Greater China",
+      "country": "Taiwan, Republic Of China",
+      "country_code": "TW",
+      "city": "",
+      "category": "news",
+      "enabled": true,
+      "notes": "radio-browser AAC 0kbps"
+    }
+  ]
+}

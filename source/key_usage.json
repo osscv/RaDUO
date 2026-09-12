@@ -1,0 +1,96 @@
+{
+  "_comment": [
+    "Per-API-key allowance and usage for radio_dataset.py.",
+    "Keys are identified by a short digest only: this file holds",
+    "no secrets and is safe to keep or share.",
+    "limit/unit  the allowance you bought (0 = unmetered).",
+    "requests/seconds/chars  raw counters usage is derived from.",
+    "status      active, quota (cooling), or invalid (rejected)."
+  ],
+  "keys": {
+    "2692cad53f": {
+      "label": "",
+      "unit": "minutes",
+      "limit": 56.0,
+      "requests": 58,
+      "seconds": 1617.87,
+      "chars": 10712,
+      "tokens": 0,
+      "status": "active",
+      "last_error": "",
+      "parked_until_utc": "",
+      "first_used_utc": "2026-09-12T11:37:02+00:00",
+      "last_used_utc": "2026-09-12T11:40:46+00:00"
+    },
+    "b6424db717": {
+      "label": "",
+      "unit": "minutes",
+      "limit": 56.0,
+      "requests": 0,
+      "seconds": 0,
+      "chars": 0,
+      "tokens": 0,
+      "status": "quota",
+      "last_error": "HTTP 402 from typed",
+      "parked_until_utc": "2026-09-12T16:13:47+00:00",
+      "first_used_utc": "",
+      "last_used_utc": ""
+    },
+    "c73e1b929e": {
+      "label": "",
+      "unit": "tokens",
+      "limit": 10000.0,
+      "requests": 36,
+      "seconds": 4165.54,
+      "chars": 60099,
+      "tokens": 0,
+      "status": "active",
+      "last_error": "",
+      "parked_until_utc": "",
+      "first_used_utc": "2026-09-12T11:55:06+00:00",
+      "last_used_utc": "2026-09-12T11:58:11+00:00"
+    },
+    "95568c5cd5": {
+      "label": "",
+      "unit": "tokens",
+      "limit": 10000.0,
+      "requests": 1,
+      "seconds": 20.04,
+      "chars": 447,
+      "tokens": 0,
+      "status": "invalid",
+      "last_error": "HTTP 401 from typed",
+      "parked_until_utc": "",
+      "first_used_utc": "2026-09-12T11:54:56+00:00",
+      "last_used_utc": "2026-09-12T11:54:56+00:00"
+    },
+    "d5b8299d8a": {
+      "label": "",
+      "unit": "tokens",
+      "limit": 10000.0,
+      "requests": 47,
+      "seconds": 4424.95,
+      "chars": 56876,
+      "tokens": 0,
+      "status": "quota",
+      "last_error": "HTTP 429 from typed #3",
+      "parked_until_utc": "2026-09-12T12:25:48+00:00",
+      "first_used_utc": "2026-09-12T12:08:32+00:00",
+      "last_used_utc": "2026-09-12T12:10:53+00:00"
+    },
+    "86dca4be4e": {
+      "label": "",
+      "unit": "minutes",
+      "limit": 0.0,
+      "requests": 247,
+      "seconds": 12565.169000000004,
+      "chars": 158146,
+      "tokens": 0,
+      "status": "active",
+      "last_error": "",
+      "parked_until_utc": "",
+      "first_used_utc": "2026-09-12T13:21:58+00:00",
+      "last_used_utc": "2026-09-12T16:07:14+00:00"
+    }
+  }
+}

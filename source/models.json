@@ -1,0 +1,36 @@
+{
+  "_comment": [
+    "Local example configuration for RaDUO.",
+    "Replace example.invalid with your own endpoint locally.",
+    "Never commit provider tokens; use token_env or environment variables."
+  ],
+  "profiles": [
+    {
+      "id": "local-asr",
+      "label": "Local OpenAI-compatible ASR",
+      "kind": "openai",
+      "endpoint": "",
+      "model": "your-model-name",
+      "token_env": "",
+      "fallbacks": [],
+      "notes": "Set RADUO_STT_API or pass --api when collecting."
+    },
+    {
+      "id": "custom-fallback",
+      "label": "Custom fallback provider",
+      "kind": "openai",
+      "endpoint": "https://example.invalid/v1/audio/transcriptions",
+      "model": "your-fallback-model",
+      "token_env": "YOUR_STT_API_KEY",
+      "fallbacks": [
+        "local-asr"
+      ],
+      "notes": "Replace this placeholder locally; do not publish private endpoints."
+    }
+  ],
+  "routes": {
+    "english": "local-asr",
+    "mandarin": "local-asr",
+    "cantonese": "local-asr"
+  }
+}

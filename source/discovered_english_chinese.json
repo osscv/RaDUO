@@ -1,0 +1,124 @@
+{
+  "stations": [
+    {
+      "id": "bbc_world_service_eng",
+      "name": "BBC World Service",
+      "url": "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: The United Kingdom Of Great Britain And Northern Ireland MP3 56kbps"
+    },
+    {
+      "id": "npr_24_hour_program_stream_eng",
+      "name": "NPR 24 Hour Program Stream",
+      "url": "http://npr-ice.streamguys1.com/live.mp3",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: The United States Of America MP3 96kbps"
+    },
+    {
+      "id": "infowars_eng",
+      "name": "Infowars",
+      "url": "http://stream-mp3.infowars.com/",
+      "language": "english",
+      "expected_langs": [
+        "en",
+        "english"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: The United States Of America MP3 64kbps"
+    },
+    {
+      "id": "playtv_live_ifeng_com_man",
+      "name": "凤凰卫视资讯台",
+      "url": "http://playtv-live.ifeng.com/live/06OLEEWQKN4_audio.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: China UNKNOWN 0kbps"
+    },
+    {
+      "id": "cnr_1_man",
+      "name": "CNR-1 中国之声",
+      "url": "https://lhttp.qtfm.cn/live/15318317/64k.mp3",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: China MP3 0kbps"
+    },
+    {
+      "id": "cnr_2_man",
+      "name": "CNR-2 经济之声",
+      "url": "http://ngcdn002.cnr.cn/live/jjzs/index.m3u8",
+      "language": "mandarin",
+      "expected_langs": [
+        "zh",
+        "cmn",
+        "chinese",
+        "mandarin"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: China UNKNOWN 0kbps"
+    },
+    {
+      "id": "rthk_radio_1_can",
+      "name": "RTHK Radio 1",
+      "url": "https://rthkaudio1-lh.akamaihd.net/i/radio1_1@355864/index_56_a-p.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: Hong Kong AAC 70kbps"
+    },
+    {
+      "id": "rthk_radio_5_can",
+      "name": "RTHK Radio 5",
+      "url": "https://rthkaudio5-lh.akamaihd.net/i/radio5_1@355868/index_56_a-p.m3u8",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: Hong Kong AAC 70kbps"
+    },
+    {
+      "id": "lhttp_qingting_fm_can",
+      "name": "广州新闻资讯广播",
+      "url": "http://lhttp.qingting.fm/live/4848/64k.mp3",
+      "language": "cantonese",
+      "expected_langs": [
+        "yue",
+        "zh",
+        "cantonese",
+        "chinese"
+      ],
+      "enabled": true,
+      "notes": "radio-browser: China MP3 0kbps"
+    }
+  ]
+}

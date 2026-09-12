@@ -1,0 +1,69 @@
+{
+  "_comment": [
+    "Copy this file to source/models.json and edit it locally.",
+    "Never commit provider tokens. Use token_env instead.",
+    "Set RADUO_STT_API for an OpenAI-compatible endpoint."
+  ],
+  "profiles": [
+    {
+      "id": "qwen-local",
+      "label": "OpenAI-compatible local ASR",
+      "kind": "openai",
+      "endpoint": "",
+      "model": "qwen3-asr-1-7b",
+      "token_env": "",
+      "fallbacks": [],
+      "notes": "Set RADUO_STT_API or provide --api when collecting."
+    },
+    {
+      "id": "elevenlabs-scribe",
+      "label": "ElevenLabs Scribe",
+      "kind": "elevenlabs",
+      "endpoint": "https://example.invalid/v1/speech-to-text",
+      "model": "scribe_v1",
+      "token_env": "ELEVENLABS_API_KEY",
+      "fallbacks": [
+        "qwen-local"
+      ]
+    },
+    {
+      "id": "revolab-aisyah-pro",
+      "label": "RevoLab Aisyah",
+      "kind": "revolab",
+      "endpoint": "https://example.invalid/v1/stt",
+      "model": "aisyah-1.0-pro",
+      "token_env": "REVOLAB_API_KEY",
+      "fallbacks": [
+        "qwen-local"
+      ]
+    },
+    {
+      "id": "deepgram",
+      "label": "Deepgram",
+      "kind": "deepgram",
+      "endpoint": "https://example.invalid/v1/listen",
+      "model": "nova-3",
+      "token_env": "DEEPGRAM_API_KEY",
+      "fallbacks": [
+        "qwen-local"
+      ]
+    },
+    {
+      "id": "inworld",
+      "label": "Inworld STT",
+      "kind": "inworld",
+      "endpoint": "https://example.invalid/stt/v1/transcribe",
+      "model": "inworld/inworld-stt-1",
+      "token_env": "INWORLD_API_KEY",
+      "fallbacks": [
+        "qwen-local"
+      ]
+    }
+  ],
+  "routes": {
+    "english": "elevenlabs-scribe",
+    "indonesian": "revolab-aisyah-pro",
+    "malay": "revolab-aisyah-pro",
+    "cantonese": "qwen-local"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "stations": [
+    { "id": "cna938_sg", "name": "CNA938", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CNA938_PREM.aac", "language": "english" },
+    { "id": "ria897_sg", "name": "RIA 89.7", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RIA_PREM.aac", "language": "malay" },
+    { "id": "warna942_sg", "name": "WARNA 94.2", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/WARNA_PREM.aac", "language": "malay" },
+    { "id": "oli968_sg", "name": "OLI 96.8", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/OLI968_PREM.aac", "language": "tamil" },
+    { "id": "capital958_sg", "name": "CAPITAL 95.8", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958_PREM.aac", "language": "mandarin" },
+    { "id": "yes933_sg", "name": "YES 93.3", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac", "language": "mandarin" },
+    { "id": "gold905_sg", "name": "GOLD 90.5", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/GOLD905_PREM.aac", "language": "english" },
+    { "id": "hitz_fm_my", "name": "HITZ FM", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/HITZ_FMAAC.aac", "language": "english" },
+    { "id": "bernama_radio_my", "name": "Bernama Radio", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/BERNAMA_RADIOAAC.aac", "language": "malay" },
+    { "id": "minnal_fm_my", "name": "Minnal FM", "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/MINNAL_FMAAC.aac", "language": "tamil" }
+  ]
+}
