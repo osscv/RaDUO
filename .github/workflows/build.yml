@@ -1,0 +1,118 @@
+# Tests every push and builds the Windows program.
+#   any push      the program is attached to the run (Actions > run > Artifacts)
+#   a tag "v..."  it is also published under Releases
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg xvfb
+      - run: pip install -r requirements.txt
+      - run: python -m unittest tests/test_raduo.py
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" python -m unittest tests/test_window.py
+
+  windows:
+    name: Windows program
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # only the tests need it; without it the audio tests are skipped
+      - run: choco install ffmpeg --no-progress -y
+        continue-on-error: true
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest tests/test_raduo.py
+      - run: pyinstaller --noconfirm packaging/raduo.spec
+
+      # RaDUO keeps its files next to the program, so try a copy
+      - name: Start the finished program
+        shell: pwsh
+        run: |
+          Copy-Item dist/RaDUO trial -Recurse
+          ./trial/raduo-cli.exe about
+          if ($LASTEXITCODE) { throw "raduo-cli about failed" }
+          ./trial/raduo-cli.exe guide | Out-Null
+          if ($LASTEXITCODE) { throw "raduo-cli guide failed" }
+
+          $app = Start-Process ./trial/RaDUO.exe -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD/window.png")
+          $app.Refresh()
+          if ($app.HasExited) { throw "RaDUO.exe stopped with code $($app.ExitCode)" }
+          "Window title: $($app.MainWindowTitle)"
+          if ($app.MainWindowTitle -notlike "*$((Get-Content radio_dataset.py | Select-String '^APP_NAME = "(.+)"').Matches[0].Groups[1].Value)*") {
+            throw "The window did not open"
+          }
+          Stop-Process $app
+          if (-not (Test-Path trial/source/stations.json)) { throw "No station list" }
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: window-screenshot
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: RaDUO-windows
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Publish on Releases
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: RaDUO-windows
+          path: files
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd files && zip -qr ../RaDUO-windows.zip RaDUO)
+          sha256sum RaDUO-windows.zip > RaDUO-windows.zip.sha256
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "RaDUO $TAG" --generate-notes
+          gh release upload "$TAG" RaDUO-windows.zip RaDUO-windows.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
