@@ -1,0 +1,6 @@
+torch
+transformers>=5,<6
+accelerate
+sentencepiece
+pypinyin
+ToJyutping

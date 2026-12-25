@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """
-radio_dataset.py -- build a labelled multilingual ASR dataset from live radio.
+RaDUO, the Radio ASR Dataset Builder (radio_dataset.py).
 
-Records 20+ radio stations in parallel (Singapore, Malaysia, Indonesia,
-Taiwan, China, Hong Kong, UK, US ...), cuts each stream into random-length
-segments (~20s / ~30s / up to 3 min), labels every segment with an
-OpenAI-compatible /v1/audio/transcriptions endpoint (Qwen3-ASR), and keeps an
-Excel workbook up to date on every run.
+Records live radio, your own voice or audio files, has one or several
+speech-to-text models transcribe every clip, repairs empty and cut-off
+transcripts, and keeps an Excel workbook and training files up to date. The
+dataset can then be used to fine-tune or build a speech model.
 
-Each dataset row carries the transcript plus the station's region, country,
-language and programme category, and per-clip audio features.
+Each row carries the transcript plus the station's region, country, language
+and programme category, and per-clip audio features.
 
-This is the only file you need. A verified 36-station roster is built in, so
-it runs with no config; `init-config` writes an editable copy if you want one.
+A verified 36-station roster is built in, so this file runs on its own. The
+`training` folder next to it is only needed by `prepare` and `train`.
 
 Quick start
 -----------
+  python radio_dataset.py                  # open the window
   python radio_dataset.py guide            # full usage guide
   python radio_dataset.py probe            # are the streams alive?
   python radio_dataset.py collect --hours 10
+  python radio_dataset.py record           # your own voice
   python radio_dataset.py stats
 
 Commands
 --------
-  probe collect retry cleanup purge adopt keys crosscheck export stats
-  discover merge init-config guide
+  gui probe collect record import multi retry cleanup purge adopt keys
+  crosscheck export stats prepare train use-model discover merge init-config
+  guide about
 
 Layout
 ------
@@ -39,6 +41,8 @@ Layout
     manifest.csv          full flat CSV
     metadata.csv          HuggingFace `audiofolder` training file
     word_timings/*.json   normalized word/start/end timing sidecars
+    transcripts.csv       every model's answer, when several were asked
+    training/<stt|tts>/   training folders made by `prepare`
     removed_rows.jsonl    rows dropped by `purge`, kept for review
 
 Supported speech-to-text services: OpenAI-compatible Qwen/Whisper-style
@@ -50,7 +54,8 @@ Qwen3-ASR itself transcribes; standard Qwen word alignment uses the separate
 Qwen3-ForcedAligner model, so the serving gateway must expose that capability.
 
 Note: complying with each broadcaster's terms of use and with local copyright
-law when storing recordings is your responsibility.
+law when storing recordings is your responsibility. See DISCLAIMER.md, TERMS.md
+and PRIVACY.md.
 """
 
 from __future__ import annotations
@@ -58,6 +63,7 @@ from __future__ import annotations
 import argparse
 import array
 import base64
+import codecs
 import csv
 import hashlib
 import json
@@ -70,6 +76,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import unicodedata
@@ -77,6 +84,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+import zipfile
 import copy
 from collections import deque
 from dataclasses import dataclass, field
@@ -105,6 +113,12 @@ CHANNELS = 1
 BYTES_PER_SEC = SAMPLE_RATE * SAMPLE_WIDTH * CHANNELS
 READ_SLICE = BYTES_PER_SEC             # ~1 s per read, so Ctrl+C stays snappy
 
+# Without this, a windowed build (RaDUO.exe, pythonw) flashes one console
+# window per ffmpeg process, and hands ffmpeg an invalid stdin handle.
+HIDDEN = {"stdin": subprocess.DEVNULL}
+if sys.platform.startswith("win"):
+    HIDDEN["creationflags"] = subprocess.CREATE_NO_WINDOW
+
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -122,6 +136,7 @@ DEFAULT_LENGTH_BUCKETS = [
     (0.25, 35, 180),     # long tail, up to 3 min
 ]
 
+APP_SHORT_NAME = "RaDUO"
 APP_NAME = "Radio ASR Dataset Builder"
 APP_VERSION = "V6.7"
 APP_AUTHOR = "KHOO LAY YANG"
@@ -130,41 +145,73 @@ APP_CREDIT = (
     f"{APP_NAME} {APP_VERSION} - made by {APP_AUTHOR} - {APP_WEBSITE}"
 )
 
+LEGAL_FILES = {"Disclaimer": "DISCLAIMER.md", "Terms of use": "TERMS.md",
+               "Privacy": "PRIVACY.md"}
+
+
+def resource_path(name: str) -> Path:
+    """A file that ships with RaDUO, also inside the packaged program."""
+    return Path(getattr(sys, "_MEIPASS",
+                        Path(__file__).resolve().parent)) / name
+
+
+def legal_text(name: str) -> str:
+    """One of the legal documents, with each paragraph on a single line."""
+    try:
+        raw = resource_path(LEGAL_FILES[name]).read_text(encoding="utf-8")
+    except OSError:
+        return DISCLAIMER             # only the .py file was copied
+    lines = []
+    for line in raw.splitlines():
+        joins = (lines and lines[-1] and not lines[-1].startswith("#")
+                 and line.strip() and not re.match(r"\s*([-*#|>]|\d+\.) ?", line))
+        if joins:
+            lines[-1] += " " + line.strip()
+        else:
+            lines.append(line.rstrip())
+    return "\n".join(lines)
+
+
+def find_ffmpeg(name: str = "ffmpeg") -> str:
+    """Path of ffmpeg, or ''. Looks next to the program before giving up."""
+    found = shutil.which(name)
+    if found:
+        return found
+    if Path(name).is_file():
+        return str(name)
+    if name not in ("ffmpeg", "ffmpeg.exe"):
+        return ""                     # an explicit --ffmpeg that is not there
+    exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
+    home = Path(sys.executable if getattr(sys, "frozen", False)
+                else __file__).resolve().parent
+    places = [home / exe, home / "ffmpeg" / exe, home / "ffmpeg" / "bin" / exe]
+    if sys.platform.startswith("win"):
+        # winget changes PATH only for programs started afterwards
+        winget = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet"
+        places.append(winget / "Links" / exe)
+        places.extend(winget.glob(f"Packages/Gyan.FFmpeg*/*/bin/{exe}"))
+    else:
+        places += [Path("/opt/homebrew/bin") / exe, Path("/usr/local/bin") / exe]
+    return next((str(p) for p in places if p.is_file()), "")
+
+
 DISCLAIMER = f"""\
-{APP_NAME}
-Version {APP_VERSION}
-Made by {APP_AUTHOR}  |  {APP_WEBSITE}
+{APP_NAME} {APP_VERSION}, made by {APP_AUTHOR}, {APP_WEBSITE}
 
-DISCLAIMER
+For learning and research. Provided as is, without warranty.
 
-Purpose
-  This tool exists for learning and research: building speech datasets for
-  study and experimentation. It is not intended for commercial resale of the
-  recordings or the transcripts produced with it.
+- Radio programmes and their transcripts usually belong to someone else. You
+  need the right to record, keep, share and train on the audio you use.
+- Stations come from public addresses and radio-browser.info. They are not
+  partners of this project. Use a reasonable number of connections.
+- Transcripts contain mistakes. Check them before you rely on them.
+- Tell people before you record them. Only build a synthetic voice of
+  yourself, or of an adult who has clearly agreed to it.
+- Audio is sent only to the speech-to-text services you choose. This program
+  has no analytics and no server of its own.
 
-Use at your own risk
-  Provided as is, with no warranty of any kind. You are responsible for how
-  you run it and for whatever you do with the output.
-
-Copyright and law
-  Radio broadcasts, the audio within them and the resulting transcripts may be
-  protected by copyright and by other rights. Respect the original rights
-  holders, each broadcaster's terms of use, and the laws that apply where you
-  are. Obtain permission where it is required. Do not use this tool to
-  redistribute content you have no right to share.
-
-Where the streams come from
-  Every radio source is either a publicly available stream or comes from a
-  third-party directory API such as radio-browser.info. This project does not
-  own, host, control or endorse any of these streams, and makes no claim to the
-  content they carry. Stream URLs may change or stop working at any time.
-
-Be a considerate client
-  Do not abuse this tool. Do not use it to place unreasonable load on any
-  stream server or API, and do not use it for denial-of-service or anything
-  resembling one. Keep the number of simultaneous connections sensible, avoid
-  needless reconnection loops, and stop when you have what you need. One
-  listener-equivalent connection per station is the intended behaviour.
+The full Disclaimer, Terms of Use and Privacy Policy are in DISCLAIMER.md,
+TERMS.md and PRIVACY.md, and on the "About and terms" page of the program.
 """
 
 DEFAULT_SOURCE_DIR = "source"                    # station lists live here
@@ -243,6 +290,19 @@ def slugify(text: str, fallback: str = "station") -> str:
 def fmt_hms(seconds: float) -> str:
     seconds = int(seconds)
     return f"{seconds // 3600:d}h{(seconds % 3600) // 60:02d}m{seconds % 60:02d}s"
+
+
+def fmt_time(seconds: float) -> str:
+    """A length of time the way people say it: 12 s, 5 min, 3 h 20 min."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 600 and seconds % 60:
+        return f"{seconds // 60} min {seconds % 60} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    minutes = seconds % 3600 // 60
+    return f"{seconds // 3600:,} h" + (f" {minutes} min" if minutes else "")
 
 
 # --------------------------------------------------------------------------
@@ -792,21 +852,43 @@ def normalize_profiles(entries, source: str = "profiles") -> list:
     return [profile for profile, _ in records]
 
 
+def is_placeholder_profile(entry) -> bool:
+    """A template row nobody has filled in yet: no address, or example.invalid."""
+    if not isinstance(entry, dict):
+        return False
+    endpoint = _profile_text(entry.get("endpoint"))
+    return not endpoint or _url_host(endpoint).endswith(".invalid")
+
+
+def default_profiles() -> list:
+    """The built-in models, minus a self-hosted one that has no address."""
+    return normalize_profiles([profile for profile in builtin_profiles()
+                               if profile["endpoint"]], "built-in profiles")
+
+
 def load_profiles(path) -> list:
     p = Path(path)
     if not p.exists():
-        return normalize_profiles(builtin_profiles(), "built-in profiles")
+        return default_profiles()
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         log(f"could not read {p} ({exc}); using built-in profiles")
-        return normalize_profiles(builtin_profiles(), "built-in profiles")
+        return default_profiles()
     raw = data.get("profiles", data) if isinstance(data, dict) else data
+    if isinstance(raw, (list, tuple)):
+        filled = [entry for entry in raw if not is_placeholder_profile(entry)]
+        if len(filled) < len(raw):
+            log(f"{p}: skipping {len(raw) - len(filled)} example model(s) "
+                f"with no real endpoint", level=2)
+        if raw and not filled:
+            return default_profiles()
+        raw = filled
     out = normalize_profiles(raw, str(p))
     if out:
         return out
     log(f"{p}: no usable profiles; using built-in profiles")
-    return normalize_profiles(builtin_profiles(), "built-in profiles")
+    return default_profiles()
 
 
 def normalize_routes(profiles: list, routes, source: str = "routes") -> dict:
@@ -860,7 +942,7 @@ def save_profiles(path, profiles: list, include_tokens: bool = False,
             "          gateways that serve the same or an equivalent model.",
             "routes    language -> profile id. A station whose language is",
             "          listed here is transcribed by that model; anything",
-            "          not listed uses the model selected on the Collect tab.",
+            "          not listed uses the model selected on the Radio page.",
         ],
         "profiles": [
             {k: v for k, v in prof.items()
@@ -884,6 +966,12 @@ def load_routes(path, profiles: list = None) -> dict:
         log(f"could not read routes from {p} ({exc}); ignoring")
         return {}
     routes = data.get("routes", {}) if isinstance(data, dict) else {}
+    raw = data.get("profiles") if isinstance(data, dict) else None
+    examples = {_profile_text(entry.get("id")) for entry in raw or []
+                if is_placeholder_profile(entry) and isinstance(entry, dict)}
+    if examples and isinstance(routes, dict):
+        routes = {lang: target for lang, target in routes.items()
+                  if _profile_text(target) not in examples}
     if profiles is None:
         profiles = load_profiles(p)
     return normalize_routes(profiles, routes, str(p))
@@ -1155,7 +1243,8 @@ class Recorder(threading.Thread):
             "-f", "s16le", "-",
         ]
         return subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, bufsize=READ_SLICE * 4)
+                                stderr=subprocess.PIPE, bufsize=READ_SLICE * 4,
+                                **HIDDEN)
 
     def run(self) -> None:
         while not self.state.stop.is_set():
@@ -1209,18 +1298,51 @@ class Recorder(threading.Thread):
             pcm = self._read_exact(proc, need, target)
             if pcm is None:
                 return True                    # had data, stream then died
+            pcm, at_pause = self._finish_at_pause(proc, pcm, target)
             actual = len(pcm) / BYTES_PER_SEC
-            if actual < self.args.min_sec_keep:
+            # a clip that was meant to be short is not a truncated one
+            shortest = min(self.args.min_sec_keep, target * 0.9)
+            if actual < shortest:
                 log(f"[SKIP] {self.st.id:<26} truncated at {actual:.1f}s "
-                    f"(< --min-sec-keep {self.args.min_sec_keep:.0f}s)", level=2)
+                    f"(< {shortest:.0f}s)", level=2)
                 return True
-            self._emit(pcm, actual, started)
+            self._emit(pcm, actual, started, at_pause)
             if self.args.gap > 0:
                 self.state.set_status(self.st.id, "waiting",
                                       f"gap {self.args.gap:.0f}s")
                 if self.state.stop.wait(self.args.gap):
                     break
         return True
+
+    def _finish_at_pause(self, proc: subprocess.Popen, pcm: bytes,
+                         target: float) -> tuple:
+        """Run on until the speaker pauses, so a clip rarely ends mid-sentence.
+
+        Returns (pcm, ended_at_pause). Never runs past --pause-wait seconds, or
+        past --max-sec when that was given.
+        """
+        limit = float(getattr(self.args, "pause_wait", 0) or 0)
+        if self.args.max_sec is not None:
+            limit = min(limit, self.args.max_sec - target)
+        need = 12                              # 300 ms below the floor
+        levels = frame_levels(pcm)
+        flags = voiced_flags(levels)
+        if limit <= 0 or self.state.stop.is_set() or not levels:
+            return pcm, not any(flags[-need:])
+        rms = (sum(v * v for v in levels) / len(levels)) ** 0.5
+        floor = max(90.0, rms * 0.30)
+        tail = levels[-need:]
+        buf = bytearray(pcm)
+        end = len(pcm) + int(limit * BYTES_PER_SEC)
+        while any(v > floor for v in tail):
+            if len(buf) >= end:
+                return bytes(buf), False
+            piece = self._read_exact(proc, BYTES_PER_SEC // 10)
+            if not piece:
+                return bytes(buf), False
+            buf += piece
+            tail = (tail + frame_levels(piece))[-need:]
+        return bytes(buf), True
 
     def _read_exact(self, proc: subprocess.Popen, nbytes: int, target=None):
         """Exactly nbytes, or None on EOF/stall. Updates the live status."""
@@ -1249,7 +1371,8 @@ class Recorder(threading.Thread):
                     f"({100 * len(buf) / nbytes:3.0f}%)")
         return bytes(buf)
 
-    def _emit(self, pcm: bytes, duration: float, started: datetime) -> None:
+    def _emit(self, pcm: bytes, duration: float, started: datetime,
+              ended_at_pause: bool = False) -> None:
         # backpressure: if ASR is far behind, drop the clip instead of letting
         # the queue (and the disk) grow without bound
         backlog = self.q.qsize()
@@ -1262,6 +1385,7 @@ class Recorder(threading.Thread):
 
         self.state.set_status(self.st.id, "analysing", f"{duration:.1f}s clip")
         feats = analyze_pcm(pcm)
+        feats["ended_at_pause"] = ended_at_pause
         if feats["rms"] < self.args.silence_rms:
             with self.state.lock:
                 self.state.n_silent_skipped += 1
@@ -1273,23 +1397,8 @@ class Recorder(threading.Thread):
         seq = self.state.next_seq(self.st.id)
         stamp = started.strftime("%Y%m%dT%H%M%SZ")
         path = self.audio_dir / f"{self.st.id}__{stamp}__{seq:05d}.wav"
-        part_path = path.with_suffix(path.suffix + ".part")
         self.state.set_status(self.st.id, "saving", path.name)
-        try:
-            with wave.open(str(part_path), "wb") as wf:
-                wf.setnchannels(CHANNELS)
-                wf.setsampwidth(SAMPLE_WIDTH)
-                wf.setframerate(SAMPLE_RATE)
-                wf.writeframes(pcm)
-            # A .wav name is visible only after its header and frames are
-            # complete. os.replace is atomic on the same filesystem.
-            os.replace(part_path, path)
-        except Exception:
-            try:
-                part_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
+        write_wav(path, pcm)
 
         seg = Segment(
             station=self.st, path=path, seq=seq, duration=duration,
@@ -2269,7 +2378,7 @@ def key_wait_summary(args) -> str:
              for _, token in token_sources(args)
              if key_status(token)[0] == "quota"]
     when = (f"; the first retry is in {min(waits):.0f}s" if waits
-            else "; fix or replace them on the API Keys tab")
+            else "; fix or replace them on the API keys page")
     return f"all {len(blocked)} key(s) unavailable ({summary}){when}"
 
 
@@ -2323,9 +2432,9 @@ def _send_with_key_rotation(args, attempt, require_key: bool = True,
             return attempt(""), ""
         detail = key_wait_summary(args)
         names = token_env_names(args)
-        hint = (f"add one on the Models tab, pass --token, or set "
+        hint = (f"add one on the Models page, pass --token, or set "
                 f"${' / $'.join(names)}" if names
-                else "add one on the Models tab or pass --token")
+                else "add one on the Models page or pass --token")
         raise RuntimeError(detail or f"no API key: {hint}")
 
     cooldown = float(getattr(args, "key_cooldown", DEFAULT_KEY_COOLDOWN)
@@ -2959,6 +3068,8 @@ def resolve_chain(args, station: Station = None) -> list:
 def gateway_unusable_reason(args) -> str:
     """Why a gateway cannot be called, or an empty string when it can."""
     kind = backend_kind(args)
+    if kind in GENERIC_BACKENDS and not getattr(args, "api", ""):
+        return "no endpoint is set"
     provider = METERED_PROTOCOLS.get(kind)
     if provider and not resolve_token(args):
         parked = key_wait_summary(args)
@@ -2968,6 +3079,32 @@ def gateway_unusable_reason(args) -> str:
         return (f"missing {provider} key "
                 + (f"(${' or $'.join(names)})" if names else "(none configured)"))
     return ""
+
+
+# protocols whose endpoint has to be given; the others have a public default
+GENERIC_BACKENDS = ("qwen", "openai", "custom")
+
+
+def profile_ready(args, profile: dict) -> bool:
+    """True when a profile has an endpoint and, if it names a key, that key."""
+    if not profile.get("endpoint"):
+        return False
+    eff = apply_profile(argparse.Namespace(**vars(args)), profile)
+    if gateway_unusable_reason(eff):
+        return False
+    return not token_env_names(eff) or bool(resolve_token(eff))
+
+
+def pick_ready_profile(args):
+    """The first model that can be called right now, or None."""
+    return next((profile for profile in getattr(args, "_profiles", [])
+                 if profile_ready(args, profile)), None)
+
+
+NO_MODEL_HELP = (
+    "no speech-to-text model is ready. Set one key, for example "
+    "OPENROUTER_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY, or add a "
+    "model on the Models page of the app, then choose it with --profile")
 
 
 def chain_usability(args, station: Station = None) -> dict:
@@ -3089,6 +3226,7 @@ def transcribe_with_failover(path: Path, args, session: requests.Session,
                  f"{cooling:.0f}s{action}", level=1)
             continue
 
+        timed_out = False
         for attempt in range(1, retries + 1):
             # Another worker may have opened the breaker during our backoff.
             cooling = ENDPOINT_HEALTH.skip(key)
@@ -3104,7 +3242,8 @@ def transcribe_with_failover(path: Path, args, session: requests.Session,
                 break
             attempts += 1
             try:
-                result = transcribe(path, eff, session)
+                result = (transcribe_in_halves(path, eff, session)
+                          if timed_out else transcribe(path, eff, session))
                 ENDPOINT_HEALTH.record_ok(key)
                 result["attempts"] = attempts
                 result["failover"] = index > 0
@@ -3116,6 +3255,8 @@ def transcribe_with_failover(path: Path, args, session: requests.Session,
             except Exception as exc:                       # noqa: BLE001
                 last_error = exc
                 kind = classify_error(exc)
+                timed_out = (isinstance(exc, requests.Timeout)
+                             and getattr(args, "recover", "auto") != "off")
                 errors.append(f"{name} attempt {attempt}: {kind}: {str(exc)[:160]}")
                 opened = ENDPOINT_HEALTH.record_fail(key, kind == "permanent")
                 more_here = (kind == "transient" and attempt < retries
@@ -3139,6 +3280,533 @@ def transcribe_with_failover(path: Path, args, session: requests.Session,
     if isinstance(last_error, Exception):
         raise failure from last_error
     raise failure
+
+
+# --------------------------------------------------------------------------
+# clip checks, transcript recovery, and several models on one clip
+#
+# Three things go wrong between a recording and a usable label:
+#   - the file holds no audio at all, so asking a model only costs money
+#   - somebody speaks for a few seconds in a long quiet clip and the model
+#     answers with nothing
+#   - the model stops halfway, or the request times out on a long clip
+# Each is detected here from the audio itself, and repaired with at most one
+# extra pass over the part that went missing.
+# --------------------------------------------------------------------------
+SILENCE_RMS = 120             # below this a clip is treated as silence
+FRAME_SEC = 0.025             # analysis frame, same as analyze_pcm
+CUT_OFF_GAP_SEC = 4.0         # speech after the last timed word that is suspicious
+SPLIT_MIN_SEC = 16.0          # shorter clips are never sent in two halves
+AGREEMENT_REVIEW = 0.60       # models agreeing less than this need a human
+TRANSCRIPT_ISSUES = {
+    "no_audio": "no usable audio",
+    "no_speech": "no speech found",
+    "cut_off": "transcript may be cut off",
+}
+_SENTENCE_END = ".!?\u2026\u3002\uff01\uff1f\u061f\u0964\"'\u201d\u2019)\u300d\u300f"
+
+
+def frame_levels(pcm: bytes) -> list:
+    """RMS level of every 25 ms frame (each frame is subsampled)."""
+    samples = array.array("h")
+    samples.frombytes(pcm[:len(pcm) // SAMPLE_WIDTH * SAMPLE_WIDTH])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    frame = int(SAMPLE_RATE * FRAME_SEC)
+    levels = []
+    for start in range(0, len(samples) - frame + 1, frame):
+        part = samples[start:start + frame:4]
+        levels.append((sum(s * s for s in part) / len(part)) ** 0.5)
+    return levels
+
+
+def voiced_flags(levels: list) -> list:
+    """Which frames rise above the clip's own noise floor."""
+    if not levels:
+        return []
+    rms = (sum(v * v for v in levels) / len(levels)) ** 0.5
+    floor = max(90.0, rms * 0.30)
+    return [v > floor for v in levels]
+
+
+def speech_span(flags: list):
+    """(start, end) seconds of the active part, ignoring isolated clicks."""
+    run = 4                                    # 100 ms of continuous activity
+    solid = [i for i in range(len(flags) - run + 1) if all(flags[i:i + run])]
+    if not solid:
+        return None
+    return solid[0] * FRAME_SEC, (solid[-1] + run) * FRAME_SEC
+
+
+def quietest_point(levels: list, lo_sec: float, hi_sec: float) -> float:
+    """Middle of the quietest 200 ms between two times: the safest cut."""
+    width = 8
+    lo = max(0, int(lo_sec / FRAME_SEC))
+    hi = min(len(levels) - width, int(hi_sec / FRAME_SEC))
+    if hi <= lo:
+        return (lo_sec + hi_sec) / 2
+    best = min(range(lo, hi + 1), key=lambda i: sum(levels[i:i + width]))
+    return (best + width / 2) * FRAME_SEC
+
+
+def write_wav(path: Path, pcm: bytes) -> None:
+    """Write a 16 kHz mono clip; the .wav name only appears once complete."""
+    part_path = path.with_suffix(path.suffix + ".part")
+    try:
+        with wave.open(str(part_path), "wb") as wf:
+            wf.setnchannels(CHANNELS)
+            wf.setsampwidth(SAMPLE_WIDTH)
+            wf.setframerate(SAMPLE_RATE)
+            wf.writeframes(pcm)
+        # os.replace is atomic on the same filesystem
+        os.replace(part_path, path)
+    except Exception:
+        try:
+            part_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def read_clip(path: Path) -> tuple:
+    """(problem, pcm). A problem means there is nothing worth transcribing.
+
+    pcm is None for a readable file in some other format: it is still sent to
+    the model, it just cannot be trimmed or split here.
+    """
+    try:
+        if path.stat().st_size <= 44:
+            return "the file is empty", None
+        with wave.open(str(path), "rb") as wf:
+            if wf.getnframes() == 0:
+                return "the file is empty", None
+            if ((wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+                    != (CHANNELS, SAMPLE_WIDTH, SAMPLE_RATE)):
+                return "", None
+            pcm = wf.readframes(wf.getnframes())
+    except EOFError:
+        return "the file is incomplete", None
+    except wave.Error:
+        return "", None
+    if len(pcm) < SAMPLE_WIDTH:
+        return "the file is empty", None
+    # judged on the loudest 100 ms, so one short sentence in a quiet clip counts
+    levels = frame_levels(pcm)
+    loudest = max((sum(levels[i:i + 4]) / 4
+                   for i in range(max(1, len(levels) - 3))), default=0.0)
+    if loudest < SILENCE_RMS:
+        return "the recording is silent", None
+    return "", pcm
+
+
+def _is_cjk(char: str) -> bool:
+    return "\u2e80" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" \
+        or "\uff00" <= char <= "\uffef"
+
+
+def join_text(first: str, second: str) -> str:
+    """Join two halves of a transcript; Chinese and Japanese take no space."""
+    first, second = first.strip(), second.strip()
+    if not first or not second:
+        return first or second
+    glue = "" if _is_cjk(first[-1]) or _is_cjk(second[0]) else " "
+    return first + glue + second
+
+
+def merge_results(parts: list, how: str) -> dict:
+    """One result from [(offset_sec, result), ...] covering parts of a clip."""
+    spoken = [result for _, result in parts if result["text"]]
+    base = dict(max(spoken or [parts[0][1]], key=lambda r: len(r["text"])))
+    text, words = "", []
+    for offset, result in parts:
+        text = join_text(text, result["text"])
+        for word in result.get("words") or []:
+            words.append({**word, "start": round(word["start"] + offset, 4),
+                          "end": round(word["end"] + offset, 4)})
+    confidences = [c for c in (_finite(r.get("confidence")) for r in spoken)
+                   if c is not None]
+    base.update({
+        "text": text,
+        "words": words or None,
+        "n_words_timed": len(words),
+        "attempts": sum(int(r.get("attempts") or 0) for _, r in parts),
+        "failover": any(r.get("failover") for _, r in parts),
+        "recovered": how,
+    })
+    if confidences:
+        base["confidence"] = min(confidences)
+    if how == "split":
+        known = [_finite(r.get("provider_duration_sec")) for _, r in parts]
+        base["provider_duration_sec"] = (sum(known) if None not in known
+                                         else None)
+    if words and any(r["text"] and not r.get("words") for _, r in parts):
+        base["word_timing_status"] = "partial"
+    return base
+
+
+def send_slices(path: Path, pcm: bytes, spans: list, send) -> list:
+    """Transcribe parts of a clip: [(start_sec, result), ...]."""
+    import tempfile
+    out = []
+    with tempfile.TemporaryDirectory(prefix="raduo_") as tmp:
+        for index, (start, end) in enumerate(spans, 1):
+            lo = int(start * SAMPLE_RATE) * SAMPLE_WIDTH
+            hi = int(end * SAMPLE_RATE) * SAMPLE_WIDTH
+            piece = Path(tmp) / f"{path.stem}.part{index}.wav"
+            write_wav(piece, pcm[lo:hi])
+            out.append((start, send(piece)))
+    return out
+
+
+def halves_of(pcm: bytes) -> list:
+    """Two spans meeting at the quietest point near the middle."""
+    total = len(pcm) / BYTES_PER_SEC
+    cut = quietest_point(frame_levels(pcm), total * 0.35, total * 0.65)
+    return [(0.0, cut), (cut, total)]
+
+
+def transcribe_in_halves(path: Path, args, session: requests.Session) -> dict:
+    """Retry a clip that timed out as two shorter requests."""
+    _, pcm = read_clip(path)
+    if pcm is None or len(pcm) < SPLIT_MIN_SEC * BYTES_PER_SEC:
+        return transcribe(path, args, session)
+    return merge_results(send_slices(
+        path, pcm, halves_of(pcm),
+        lambda piece: transcribe(piece, args, session)), "split")
+
+
+def find_cut_off(result: dict, flags: list):
+    """Where a transcript stopped early: seconds, 'unknown', or None.
+
+    With word timings this is a measurement: people are still talking well
+    after the last timed word. Without them it is a suspicion: far too little
+    text for the amount of speech, and no closing punctuation.
+    """
+    text = result["text"].strip()
+    span = speech_span(flags)
+    if not text or not span:
+        return None
+    words = result.get("words")
+    if words:
+        last = float(words[-1]["end"])
+        tail = flags[int(last / FRAME_SEC):int(span[1] / FRAME_SEC)]
+        if span[1] - last > CUT_OFF_GAP_SEC and sum(tail) > len(tail) * 0.5:
+            return last
+        return None
+    active = sum(flags) * FRAME_SEC
+    if active < 8 or text[-1] in _SENTENCE_END:
+        return None
+    dense = sum(_is_cjk(c) for c in text) > len(text) * 0.3
+    # people speak about 14 letters, or 4 Chinese characters, a second
+    if len(text) / active < (1.8 if dense else 6.0):
+        return "unknown"
+    return None
+
+
+def recover_transcript(path: Path, pcm: bytes, result: dict, send,
+                       note) -> dict:
+    """Repair an empty or half-finished transcript with one extra pass."""
+    levels = frame_levels(pcm)
+    flags = voiced_flags(levels)
+    total = len(pcm) / BYTES_PER_SEC
+    try:
+        if not result["text"]:
+            span = speech_span(flags)
+            if span is None:
+                return result
+            start, end = max(0.0, span[0] - 0.3), min(total, span[1] + 0.3)
+            if end - start > total * 0.8:
+                return result          # already sent as is: music, most likely
+            note(f"[FIX ] nothing returned, sending only the "
+                 f"{end - start:.1f}s that hold sound", 1)
+            parts = send_slices(path, pcm, [(start, end)], send)
+            merged = merge_results(parts, "trimmed")
+            merged["attempts"] += int(result.get("attempts") or 0)
+            if merged["text"]:
+                return merged
+            return {**result, "attempts": merged["attempts"]}
+
+        cut = find_cut_off(result, flags)
+        if cut is None:
+            return result
+        if cut != "unknown":
+            note(f"[FIX ] transcript stops at {cut:.1f}s of {total:.1f}s, "
+                 f"transcribing the rest", 1)
+            parts = send_slices(path, pcm, [(cut, total)], send)
+            if not parts[0][1]["text"]:
+                return result                  # the rest was music after all
+            return merge_results([(0.0, result)] + parts, "resumed")
+
+        if total < SPLIT_MIN_SEC:
+            return result
+        note("[FIX ] transcript looks unfinished, trying the clip in two "
+             "halves", 1)
+        merged = merge_results(send_slices(path, pcm, halves_of(pcm), send),
+                               "split")
+        merged["attempts"] += int(result.get("attempts") or 0)
+        longer = (len(normalise_for_compare(merged["text"]))
+                  > 1.25 * len(normalise_for_compare(result["text"])))
+        return merged if longer else {**result, "attempts": merged["attempts"]}
+    except Exception as exc:                               # noqa: BLE001
+        # keep what we have, but say it is incomplete instead of hiding it
+        note(f"[FIX ] recovery failed ({str(exc)[:70]})", 1)
+        return ({**result, "transcript_issue": "cut_off"} if result["text"]
+                else result)
+
+
+# what is kept of each model's answer, in metadata.jsonl under "transcripts"
+TRANSCRIPT_KEYS = ("gateway", "backend", "model", "endpoint", "lang",
+                   "lang_prob", "confidence", "text", "attempts", "seconds",
+                   "transcript_issue", "recovered", "error")
+
+
+def transcript_entry(result: dict) -> dict:
+    return {key: result[key] for key in TRANSCRIPT_KEYS
+            if result.get(key) not in (None, "")} | {
+                "text": result.get("text") or ""}
+
+
+def same_model(a: dict, b: dict) -> bool:
+    return (a.get("endpoint"), a.get("model")) == (b.get("endpoint"),
+                                                   b.get("model"))
+
+
+def transcripts_agreement(entries: list):
+    """Mean pairwise similarity 0..1 of every model that answered, or None."""
+    texts = [e.get("text") or "" for e in entries if not e.get("error")]
+    pairs = [text_similarity(a, b) for i, a in enumerate(texts)
+             for b in texts[i + 1:]]
+    return round(sum(pairs) / len(pairs), 4) if pairs else None
+
+
+def choose_transcript(entries: list) -> int:
+    """Index of the transcript to use as the label.
+
+    Three or more models: the one the others agree with most. Two models: the
+    first (your main model), unless it is empty or visibly half of the other.
+    """
+    usable = [i for i, e in enumerate(entries)
+              if not e.get("error") and e.get("text")]
+    if not usable:
+        return next((i for i, e in enumerate(entries) if not e.get("error")), 0)
+    clean = [i for i in usable
+             if entries[i].get("transcript_issue") != "cut_off"]
+
+    def is_half_of_another(i: int) -> bool:
+        mine = normalise_for_compare(entries[i]["text"])
+        for j in clean:
+            other = normalise_for_compare(entries[j]["text"])
+            if (j != i and len(mine) < 0.7 * len(other)
+                    and text_similarity(mine, other[:len(mine)]) > 0.7):
+                return True
+        return False
+
+    pool = [i for i in clean if not is_half_of_another(i)] or clean or usable
+    if len(pool) < 3:
+        return pool[0]
+    return max(pool, key=lambda i: (
+        sum(text_similarity(entries[i]["text"], entries[j]["text"])
+            for j in pool if j != i), -i))
+
+
+def also_args(args, station: Station = None) -> list:
+    """One args namespace per extra model, skipping the station's main one."""
+    chain = resolve_chain(args, station)
+    main_id = getattr(chain[0][1], "_profile_id", "") if chain else ""
+    out = []
+    for profile in getattr(args, "_also_profiles", None) or []:
+        if profile.get("id") == main_id:
+            continue
+        # exactly this model: no route and no fallback, or two answers could
+        # come from the same place and look like agreement
+        clone = copy.copy(args)
+        clone._route_table = {}
+        clone.fallback = []
+        clone._primary_profile = {**profile, "fallbacks": []}
+        out.append((profile.get("label") or profile.get("id"),
+                    apply_profile(clone, clone._primary_profile)))
+    return out
+
+
+def no_audio_result(reason: str) -> dict:
+    """What an unusable file gets instead of a paid request."""
+    return {"text": "", "lang": "", "lang_prob": None, "words": None,
+            "n_words_timed": 0, "word_timing_status": "not_requested",
+            "backend": "", "model": "", "endpoint": "", "gateway": "",
+            "attempts": 0, "transcript_issue": "no_audio",
+            "audio_problem": reason}
+
+
+def ask_model(path: Path, pcm, args, session: requests.Session,
+              station: Station = None, note=None) -> dict:
+    """One model (with its fallbacks) on one clip, recovered if needed."""
+    def say(message, level=2):
+        if note is not None:
+            note(message, level)
+        else:
+            log(message, level=level)
+
+    def send(clip: Path) -> dict:
+        return transcribe_with_failover(clip, args, session, station=station,
+                                        on_event=say)
+
+    started = time.monotonic()
+    result = send(path)
+    if pcm is not None and getattr(args, "recover", "auto") != "off":
+        result = recover_transcript(path, pcm, result, send, say)
+    if not result["text"]:
+        result["transcript_issue"] = "no_speech"
+    result["seconds"] = round(time.monotonic() - started, 2)
+    return result
+
+
+def ask_extra_models(path: Path, pcm, extras: list, station: Station,
+                     note=None) -> list:
+    """Every extra model on one clip, side by side. Failures become entries."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def ask(item):
+        name, eff = item
+        try:
+            with requests.Session() as session:
+                return ask_model(path, pcm, eff, session, station, note)
+        except Exception as exc:                           # noqa: BLE001
+            return {"gateway": name, "backend": getattr(eff, "backend", ""),
+                    "model": backend_model(eff), "text": "",
+                    "endpoint": resolve_endpoint(eff),
+                    "error": str(exc)[:300]}
+
+    if not extras:
+        return []
+    with ThreadPoolExecutor(max_workers=len(extras)) as pool:
+        return list(pool.map(ask, extras))
+
+
+def combine_results(results: list) -> dict:
+    """The chosen result, carrying every model's answer and the agreement."""
+    entries = [transcript_entry(r) for r in results]
+    final = dict(results[choose_transcript(entries)])
+    final["transcripts"] = entries
+    final["n_models"] = sum(1 for e in entries if not e.get("error"))
+    final["model_agreement"] = transcripts_agreement(entries)
+    return final
+
+
+def transcribe_clip(path: Path, args, session: requests.Session,
+                    station: Station = None, note=None) -> dict:
+    """Check a clip, ask every requested model, and return one label.
+
+    Raises only when no model answered at all.
+    """
+    problem, pcm = read_clip(path)
+    if problem:
+        return no_audio_result(problem)
+    extras = also_args(args, station)
+    if not extras:
+        return ask_model(path, pcm, args, session, station, note)
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiting = pool.submit(ask_extra_models, path, pcm, extras, station,
+                              note)
+        main, failure = None, None
+        try:
+            main = ask_model(path, pcm, args, session, station, note)
+        except Exception as exc:                           # noqa: BLE001
+            failure = exc
+        others = waiting.result()
+
+    if main is None:
+        if all(r.get("error") for r in others):
+            raise failure
+        chain = resolve_chain(args, station)
+        name, eff = chain[0] if chain else ("", args)
+        main = {"gateway": name, "backend": getattr(eff, "backend", ""),
+                "model": backend_model(eff), "endpoint": resolve_endpoint(eff),
+                "text": "", "error": str(failure)[:300]}
+    # a fallback may have answered with a model that was also asked directly
+    others = [r for r in others if not same_model(r, main)]
+    return combine_results([main] + others)
+
+
+def quality_fields(result) -> dict:
+    """Manifest fields describing how far one label can be trusted."""
+    result = result or {}
+    entries = result.get("transcripts") or []
+    agreement = result.get("model_agreement")
+    return {
+        "transcript_issue": result.get("transcript_issue") or "",
+        "recovered": result.get("recovered") or "",
+        "n_models": int(result.get("n_models") or bool(result.get("model"))),
+        "model_agreement": "" if agreement is None else agreement,
+        "transcripts": entries if len(entries) > 1 else [],
+    }
+
+
+def label_note(result: dict) -> str:
+    issue = result.get("transcript_issue")
+    if issue == "no_audio":
+        return f"no audio: {result.get('audio_problem') or 'empty file'}"
+    if not result["text"]:
+        return "empty transcript (music/silence?)"
+    return TRANSCRIPT_ISSUES["cut_off"] if issue == "cut_off" else ""
+
+
+def label_fields(result: dict, row: dict, station: Station,
+                 seconds: float) -> dict:
+    """Every manifest field a finished transcription sets on an existing row."""
+    text, lang = result["text"], result.get("lang") or ""
+    duration = float(row.get("duration_sec") or 0)
+    expected = [value for value in
+                (station.expected_langs or [station.language])
+                if value and value != "unknown"]
+
+    def rounded(key, digits):
+        value = _finite(result.get(key))
+        return round(value, digits) if value is not None else ""
+
+    return {
+        "text": text,
+        "asr_lang": lang,
+        "asr_lang_norm": norm_lang(lang),
+        "asr_lang_prob": rounded("lang_prob", 4),
+        "asr_confidence": rounded("confidence", 4),
+        "provider_duration_sec": rounded("provider_duration_sec", 3),
+        "provider_latency_ms": rounded("provider_latency_ms", 1),
+        "n_chars": len(text),
+        "n_words": len(text.split()),
+        "chars_per_sec": round(len(text) / duration, 3) if duration else 0.0,
+        "status": "ok",
+        "error": "",
+        "keep": bool(text),
+        "stt_backend": result.get("backend", ""),
+        "asr_model": result.get("model", ""),
+        "stt_endpoint": result.get("endpoint", ""),
+        "stt_gateway": result.get("gateway", ""),
+        "asr_attempts": result.get("attempts", 1),
+        "failover_used": bool(result.get("failover")),
+        "asr_seconds": seconds,
+        "lang_match": (langs_agree(lang, expected)
+                       if lang and expected else None),
+        "note": label_note(result),
+        **quality_fields(result),
+    }
+
+
+def needs_check(row: dict) -> str:
+    """Why a finished row deserves a human look, or '' when it does not."""
+    if row.get("reviewed"):
+        return ""
+    if row.get("status") != "ok":
+        return "" if row.get("status") == "pending" else "failed"
+    if row.get("transcript_issue"):
+        return TRANSCRIPT_ISSUES.get(row["transcript_issue"], "check")
+    if not str(row.get("text") or "").strip():
+        return TRANSCRIPT_ISSUES["no_speech"]
+    agreement = _finite(row.get("model_agreement"))
+    if agreement is not None and agreement < AGREEMENT_REVIEW:
+        return "models disagree"
+    return "language mismatch" if row.get("lang_match") is False else ""
 
 
 def build_route_table(profiles: list, routes: dict) -> dict:
@@ -3262,6 +3930,11 @@ def build_run_config(args, stations: list, launched_from: str) -> dict:
             "routes": routes,
             "route_chains": route_chains,
             "retries_per_gateway": max(1, int(getattr(args, "asr_retries", 3))),
+            "also_transcribed_by": [
+                {"profile_id": p.get("id", ""), "label": p.get("label", ""),
+                 "model": p.get("model", ""), "endpoint": p.get("endpoint", "")}
+                for p in getattr(args, "_also_profiles", None) or []],
+            "recover_transcripts": getattr(args, "recover", "auto"),
             "word_timestamps": {
                 "mode": word_timestamp_mode(args),
                 "save_sidecars": bool(getattr(args, "save_word_timings", True)),
@@ -3311,13 +3984,14 @@ class Labeller(threading.Thread):
                 self.q.task_done()
                 return
             try:
-                self._handle(seg)
+                self.label_segment(seg)
             except Exception as exc:                       # noqa: BLE001
                 log(f"{seg.station.id}: labeller error: {exc!r}")
             finally:
                 self.q.task_done()
 
-    def _handle(self, seg: Segment) -> None:
+    # not called _handle: Python 3.13 keeps an attribute of that name on threads
+    def label_segment(self, seg: Segment) -> None:
         err, result, failure = "", None, None
         t0 = time.monotonic()
         # per-language routing picks the model; failover walks its gateways
@@ -3327,9 +4001,9 @@ class Labeller(threading.Thread):
             f"{seg.duration:.1f}s to {backend_model(eff)} ({self.name})",
             level=2)
         try:
-            result = transcribe_with_failover(
+            result = transcribe_clip(
                 seg.path, self.args, self.session, station=seg.station,
-                on_event=lambda message, level=2: log(
+                note=lambda message, level=2: log(
                     f"       {seg.station.id} #{seg.seq:05d} {message}",
                     level=level))
         except Exception as exc:                           # noqa: BLE001
@@ -3367,6 +4041,10 @@ class Labeller(threading.Thread):
             return
 
         self.state.note_label(seg.station.id, result["lang"], len(result["text"]))
+        if row["transcript_issue"] == "no_audio":
+            log(f"[NULL] {seg.station.id:<26} #{seg.seq:05d} {row['note']}; "
+                f"no model was called")
+            return
         if not result["text"]:
             log(f"[NULL] {seg.station.id:<26} #{seg.seq:05d} no speech returned "
                 f"({seg.duration:.1f}s, voiced={seg.features['voiced_ratio']:.2f}, "
@@ -3374,6 +4052,11 @@ class Labeller(threading.Thread):
             return
 
         flag = "" if row["lang_match"] is not False else "  <<LANG MISMATCH"
+        if row["transcript_issue"] == "cut_off":
+            flag += "  <<MAY BE CUT OFF"
+        if row["model_agreement"] != "":
+            flag += (f"  [{row['n_models']} models, "
+                     f"{row['model_agreement'] * 100:.0f}% agree]")
         preview = re.sub(r"\s+", " ", result["text"])[:52]
         log(f"[OK  ] {seg.station.id:<26} #{seg.seq:05d} "
             f"[{(result['lang'] or '?'):<8}] {len(result['text']):>4} chars in "
@@ -3500,7 +4183,12 @@ def build_row(seg: Segment, result, err: str, args, asr_seconds: float) -> dict:
         "status": "ok" if result is not None else "asr_error",
         "error": err if result is None else "",
         "keep": bool(text) if result is not None else False,
-        "note": "" if text or result is None else "empty transcript (music/silence?)",
+        "note": label_note(result) if result is not None else "",
+        # ---- where the audio came from, and how far to trust the label ----
+        "source": f.get("source", "radio"),
+        "original_file": f.get("original_file", ""),
+        "ended_at_pause": f.get("ended_at_pause", ""),
+        **quality_fields(result),
     }
     return row
 
@@ -3594,7 +4282,7 @@ CLEANUP_LABELS = {
     "empty": "successful transcripts with no speech/text",
     "excluded": "transcribed clips excluded from the dataset by hand",
 }
-# what the Dataset tab's one-click button removes: everything that cannot end up
+# what the Dataset page's one-click button removes: everything that cannot end up
 # in the training export, but never orphans/partials (audited separately) and
 # never pending clips (those are still retryable)
 CLEANUP_UNUSABLE = ("asr_error", "empty", "excluded")
@@ -4126,6 +4814,9 @@ SEGMENT_COLUMNS = [
     ("word_timing_mode", 14), ("word_timing_source", 30),
     ("n_words_timed", 14), ("timestamp_request_fallback", 14),
     ("words_json", 34),
+    ("transcript_issue", 16), ("recovered", 11), ("n_models", 9),
+    ("model_agreement", 15), ("source", 11), ("original_file", 28),
+    ("ended_at_pause", 14),
     ("status", 18), ("keep", 6), ("reviewed", 9), ("edited", 8),
     ("lang_edited", 12), ("asr_lang_original", 18),
     ("cleanup_original_status", 22), ("cleanup_original_audio_path", 46),
@@ -4160,6 +4851,10 @@ READABLE_COLUMNS = [
     ("Peak Amplitude", "peak"),
     ("Clipping", "_clipping_pretty"),
     ("Transcribed By", "_backend_pretty"),
+    ("Models Asked", "n_models"),
+    ("Models Agree", "_agreement_pretty"),
+    ("Needs Checking", "_check_pretty"),
+    ("Audio From", "source"),
     ("Label Status", "_status_pretty"),
     ("Checked By Hand", "_reviewed_pretty"),
     ("Transcript", "text"),
@@ -4220,6 +4915,10 @@ def readable_view(r: dict) -> dict:
     backend = str(r.get("stt_backend") or "")
     model = str(r.get("asr_model") or "")
     out["_backend_pretty"] = f"{backend} ({model})" if backend else model
+    agreement = _finite(r.get("model_agreement"))
+    out["_agreement_pretty"] = (f"{agreement * 100:.0f}%"
+                                if agreement is not None else "")
+    out["_check_pretty"] = needs_check(r)
     marks = []
     if r.get("edited"):
         marks.append("text edited by hand")
@@ -4239,6 +4938,8 @@ def readable_view(r: dict) -> dict:
         out["_status_pretty"] = status.replace("_", " ")
     elif status != "ok":
         out["_status_pretty"] = f"failed: {str(r.get('error') or '')[:60]}"
+    elif r.get("transcript_issue") == "no_audio":
+        out["_status_pretty"] = str(r.get("note") or "no audio")
     elif not r.get("text"):
         out["_status_pretty"] = "no speech (music/silence)"
     elif lm is False:
@@ -4367,6 +5068,30 @@ def balance_line(rows: list, key: str = "station_language") -> str:
             f"{b['largest']} {b['classes'][0]['share_pct']:.1f}% vs "
             f"{b['smallest']} {b['classes'][-1]['share_pct']:.1f}% "
             f"(x{b['ratio']:.1f}); +{b['parity_need_hms']} needed for parity")
+
+
+TRANSCRIPT_COLUMNS = [
+    ("id", 26), ("station_id", 24), ("station_language", 12), ("gateway", 26),
+    ("model", 26), ("used", 6), ("agreement", 11), ("lang", 9),
+    ("confidence", 11), ("transcript_issue", 16), ("recovered", 11),
+    ("error", 26), ("text", 90),
+]
+
+
+def transcript_rows(rows: list) -> list:
+    """One line per clip and model, for clips several models have heard."""
+    out = []
+    for r in rows:
+        for entry in r.get("transcripts") or []:
+            out.append({
+                **{k: v for k, v in entry.items() if k != "endpoint"},
+                "id": r.get("id"), "station_id": r.get("station_id"),
+                "station_language": r.get("station_language"),
+                "agreement": r.get("model_agreement", ""),
+                "used": (entry.get("model") == r.get("asr_model")
+                         and entry.get("gateway") == r.get("stt_gateway")),
+            })
+    return out
 
 
 def write_excel(outdir: Path, rows: list, stations: list = None) -> Path | None:
@@ -4518,8 +5243,13 @@ def write_excel(outdir: Path, rows: list, stations: list = None) -> Path | None:
     # 8. rows needing attention
     problems = [r for r in rows
                 if r.get("status") != "ok" or not r.get("text")
-                or r.get("lang_match") is False]
+                or r.get("lang_match") is False or needs_check(r)]
     sheet("review_queue", SEGMENT_COLUMNS, problems, wrap_last=True)
+
+    # 9. every model's answer, when clips were sent to more than one
+    answers = transcript_rows(rows)
+    if answers:
+        sheet("transcripts", TRANSCRIPT_COLUMNS, answers, wrap_last=True)
 
     del wb["Sheet"]
 
@@ -4604,7 +5334,8 @@ def write_exports(outdir: Path, stations: list = None, quiet: bool = False) -> N
                     "region", "country", "category", "station", "duration",
                     "voiced_ratio", "dbfs", "rms", "peak", "clipping_ratio",
                     "asr_confidence", "word_timings", "n_words_timed",
-                    "word_timing_status"])
+                    "word_timing_status", "source", "model_agreement",
+                    "transcript_issue"])
         for r in kept:
             w.writerow([r.get("audio_path"), r.get("text"),
                         r.get("station_language"), r.get("asr_lang"),
@@ -4614,7 +5345,19 @@ def write_exports(outdir: Path, stations: list = None, quiet: bool = False) -> N
                         r.get("peak"), r.get("clipping_ratio"),
                         r.get("asr_confidence", ""),
                         r.get("words_json"), r.get("n_words_timed", 0),
-                        r.get("word_timing_status", "")])
+                        r.get("word_timing_status", ""),
+                        r.get("source") or "radio",
+                        r.get("model_agreement", ""),
+                        r.get("transcript_issue", "")])
+
+    answers = transcript_rows(rows)
+    if answers:
+        with (outdir / "transcripts.csv").open("w", encoding="utf-8-sig",
+                                               newline="") as fh:
+            w = csv.DictWriter(fh, extrasaction="ignore",
+                               fieldnames=[c[0] for c in TRANSCRIPT_COLUMNS])
+            w.writeheader()
+            w.writerows(answers)
 
     xlsx = write_excel(outdir, rows, stations)
     if not quiet:
@@ -4638,7 +5381,8 @@ def probe_stream(url: str, ffmpeg: str, seconds: float) -> dict:
            "-t", str(seconds), "-i", url,
            "-vn", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "-f", "s16le", "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=seconds + 25)
+        proc = subprocess.run(cmd, capture_output=True, timeout=seconds + 25,
+                              **HIDDEN)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "timeout", "rms": 0, "seconds": 0.0}
     pcm = proc.stdout
@@ -4959,6 +5703,8 @@ def cmd_retry(args) -> int:
             return bool(args.retry_pending)
         if status != "ok":
             return True
+        if row.get("transcript_issue") == "cut_off" and not row.get("reviewed"):
+            return True
         return bool(args.retry_empty) and not row.get("text")
 
     todo = [row for row in rows if needs_work(row) and row.get("audio_path")]
@@ -4994,8 +5740,7 @@ def cmd_retry(args) -> int:
         })
         started = time.monotonic()
         try:
-            result = transcribe_with_failover(path, args, session,
-                                              station=station)
+            result = transcribe_clip(path, args, session, station=station)
         except Exception as exc:                           # noqa: BLE001
             elapsed = round(time.monotonic() - started, 2)
             row.update({
@@ -5012,43 +5757,7 @@ def cmd_retry(args) -> int:
             continue
 
         elapsed = round(time.monotonic() - started, 2)
-        duration = float(row.get("duration_sec") or 0)
-        retry_conf = _finite(result.get("confidence"))
-        retry_dur = _finite(result.get("provider_duration_sec"))
-        retry_lat = _finite(result.get("provider_latency_ms"))
-        expected = [value for value in
-                    (station.expected_langs or [station.language]) if value]
-        row.update({
-            "text": result["text"],
-            "asr_lang": result["lang"],
-            "asr_lang_norm": norm_lang(result["lang"]),
-            "asr_lang_prob": (round(result["lang_prob"], 4)
-                              if result.get("lang_prob") is not None else ""),
-            "asr_confidence": (round(retry_conf, 4)
-                               if retry_conf is not None else ""),
-            "provider_duration_sec": (round(retry_dur, 3)
-                                      if retry_dur is not None else ""),
-            "provider_latency_ms": (round(retry_lat, 1)
-                                    if retry_lat is not None else ""),
-            "n_chars": len(result["text"]),
-            "n_words": len(result["text"].split()),
-            "chars_per_sec": (round(len(result["text"]) / duration, 3)
-                              if duration else 0.0),
-            "status": "ok",
-            "error": "",
-            "keep": bool(result["text"]),
-            "stt_backend": result.get("backend", getattr(args, "backend", "qwen")),
-            "asr_model": result.get("model", backend_model(effective)),
-            "stt_endpoint": result.get("endpoint", ""),
-            "stt_gateway": result.get("gateway", ""),
-            "asr_attempts": result.get("attempts", 1),
-            "failover_used": bool(result.get("failover")),
-            "asr_seconds": elapsed,
-            "lang_match": (langs_agree(result["lang"], expected)
-                           if result["lang"] and expected else None),
-            "note": ("" if result["text"]
-                     else "empty transcript (music/silence?)"),
-        })
+        row.update(label_fields(result, row, station, elapsed))
         apply_word_timing_metadata(
             row, result, outdir, row["id"],
             bool(getattr(args, "save_word_timings", True)))
@@ -5242,6 +5951,1081 @@ def cmd_crosscheck(args) -> int:
     log(f"wrote {out_csv.name} (sorted worst-first) and {out_json.name}")
     log("low similarity means the two models disagree: check those clips first")
     return 0
+
+
+def cmd_multi(args) -> int:
+    """Send clips you already have to more models and keep every answer."""
+    outdir = Path(args.outdir)
+    args._outdir = outdir
+    if not getattr(args, "_also_profiles", None):
+        log("name at least one extra model with --also, for example "
+            "--also deepgram-nova-3. Available: "
+            + ", ".join(p["id"] for p in getattr(args, "_profiles", [])))
+        return 1
+    try:
+        lock = acquire_dataset_lock(outdir, "multi-model transcription")
+    except RuntimeError as exc:
+        log(f"cannot start: {exc}")
+        return 2
+    try:
+        done = _multi_locked(args, outdir)
+    finally:
+        release_dataset_lock(lock)
+    if done:
+        write_exports(outdir, load_station_contexts(args.config) or None)
+    return 0
+
+
+def multi_plan(args, outdir: Path) -> list:
+    """[(row, station, extras still to ask), ...] for the multi command."""
+    stations = {s.id: s for s in load_station_contexts(args.config)}
+    only = [w.lower() for w in (args.only or [])]
+    exclude = [w.lower() for w in (args.exclude or [])]
+    chosen = getattr(args, "_only_ids", None)          # ticked in the window
+    plan = []
+    for row in dedupe_rows(read_manifest(outdir / "metadata.jsonl")):
+        if row.get("status") != "ok" or not row.get("audio_path"):
+            continue
+        if row.get("transcript_issue") == "no_audio":
+            continue
+        if chosen and row["id"] not in chosen:
+            continue
+        blob = " ".join(str(row.get(k, "")) for k in (
+            "station_id", "station_name", "station_language", "region",
+            "country", "country_code", "category")).lower()
+        if only and not any(w in blob for w in only):
+            continue
+        if any(w in blob for w in exclude):
+            continue
+        if not (outdir / row["audio_path"]).exists():
+            continue
+        station = station_context_from_row(row, stations)
+        have = [e for e in (row.get("transcripts") or []) if not e.get("error")]
+        have.append({"endpoint": row.get("stt_endpoint"),
+                     "model": row.get("asr_model")})
+        extras = []
+        for profile in args._also_profiles:
+            clone = copy.copy(args)
+            clone._route_table, clone.fallback = {}, []
+            clone._primary_profile = {**profile, "fallbacks": []}
+            eff = apply_profile(clone, clone._primary_profile)
+            asked = {"endpoint": resolve_endpoint(eff),
+                     "model": backend_model(eff)}
+            if args.redo or not any(same_model(asked, e) for e in have):
+                extras.append((profile.get("label") or profile["id"], eff))
+        if extras:
+            plan.append((row, station, extras))
+    if args.sample and len(plan) > args.sample:
+        plan = random.Random(args.seed).sample(plan, args.sample)
+    return plan
+
+
+def _multi_locked(args, outdir: Path) -> int:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    plan = multi_plan(args, outdir)
+    if not plan:
+        log("every clip already has a transcript from those models")
+        return 0
+    audio = sum(float(row.get("duration_sec") or 0) * len(extras)
+                for row, _, extras in plan)
+    log(f"sending {len(plan)} clip(s) to "
+        f"{', '.join(p.get('label') or p['id'] for p in args._also_profiles)} "
+        f"({fmt_hms(audio)} of audio in total)")
+
+    def work(item):
+        row, station, extras = item
+        path = outdir / row["audio_path"]
+        problem, pcm = read_clip(path)
+        if problem:
+            return row, no_audio_result(problem), True, 0.0
+        started = time.monotonic()
+        fresh = ask_extra_models(path, pcm, extras, station)
+        known = list(row.get("transcripts") or [])
+        if not known:
+            # the label the row already has takes part like any other model
+            known = [{"gateway": row.get("stt_gateway") or row.get("asr_model"),
+                      "backend": row.get("stt_backend"),
+                      "model": row.get("asr_model"),
+                      "endpoint": row.get("stt_endpoint"),
+                      "lang": row.get("asr_lang"),
+                      "lang_prob": _finite(row.get("asr_lang_prob")),
+                      "confidence": _finite(row.get("asr_confidence")),
+                      "text": (row.get("text_original") if row.get("edited")
+                               else row.get("text")) or "",
+                      "transcript_issue": row.get("transcript_issue")}]
+        known = [e for e in known if not any(same_model(e, r) for r in fresh)]
+        combined = combine_results(known + fresh)
+        changed = combined["text"] != (row.get("text") or "")
+        return row, combined, changed, round(time.monotonic() - started, 2)
+
+    updates, finished, relabelled = {}, 0, 0
+
+    def flush():
+        if updates:
+            update_manifest_rows(outdir, updates)
+            updates.clear()
+
+    pool = ThreadPoolExecutor(max_workers=max(1, args.workers))
+    try:
+        jobs = [pool.submit(work, item) for item in plan]
+        for job in as_completed(jobs):
+            row, result, changed, seconds = job.result()
+            finished += 1
+            patch = quality_fields(result)
+            # a transcript a person has checked is never replaced
+            if changed and not row.get("reviewed") and not row.get("edited"):
+                station = station_context_from_row(row)
+                patch = label_fields(result, row, station, seconds)
+                remove_word_timings(outdir, row["id"])
+                apply_word_timing_metadata(
+                    patch, result, outdir, row["id"],
+                    bool(getattr(args, "save_word_timings", True)))
+                relabelled += 1
+            updates[row["id"]] = patch
+            agreement = result.get("model_agreement")
+            log(f"  [{finished}/{len(plan)}] {row['id']:<30} "
+                f"{result.get('n_models', 0)} models"
+                + (f", {agreement * 100:.0f}% agreement"
+                   if agreement is not None else "")
+                + (f", now using {result.get('gateway')}" if changed else ""))
+            if len(updates) >= 20:
+                flush()                # paid answers survive an interruption
+    except KeyboardInterrupt:
+        log("stopping; answers received so far are kept")
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        flush()
+    log(f"done: {finished} clip(s) compared, {relabelled} label(s) improved")
+    return finished
+
+
+# --------------------------------------------------------------------------
+# your own audio: microphone recordings and imported files
+#
+# These end up in the same dataset as radio clips and go through the same
+# models, checks and exports. They are stored under a pretend station per
+# speaker, with source=microphone or source=file so they stay easy to filter.
+# --------------------------------------------------------------------------
+OWN_STATION_ID = "my_voice"
+OWN_MAX_CLIP_SEC = 14.0          # short enough to train a voice on
+AUDIO_FILE_TYPES = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus",
+                    ".wma", ".webm", ".mp4", ".mkv", ".mov", ".amr", ".3gp")
+
+
+def own_station(name: str = "", language: str = "unknown") -> Station:
+    name = (name or "").strip() or "My voice"
+    sid = OWN_STATION_ID
+    if name != "My voice":
+        # a name in Chinese or Tamil has no ASCII form, so number it instead
+        sid = "voice_" + slugify(name, hashlib.sha1(
+            name.encode("utf-8")).hexdigest()[:8])
+    language = (language or "unknown").strip().lower()
+    return Station(id=sid, name=name, url="", language=language,
+                   expected_langs=(LANG_EXPECT.get(language, [language])
+                                   if language != "unknown" else []),
+                   region="Own recordings", country="Own recordings",
+                   category="own voice")
+
+
+def parse_mic_devices(text: str, platform: str) -> list:
+    """[(value for ffmpeg, name to show), ...] from ffmpeg's device listing."""
+    devices, in_audio = [], False
+    for line in text.splitlines():
+        body = re.sub(r"^\[[^\]]*\]\s*", "", line).rstrip()
+        if platform.startswith("win"):
+            if "DirectShow audio devices" in body:
+                in_audio = True
+            elif "DirectShow video devices" in body:
+                in_audio = False
+            match = re.match(r'^\s*"([^"]+)"(?:\s+\(([^)]*)\))?\s*$', body)
+            # newer builds tag each line "(audio)", older ones use headings
+            if match and ("audio" in match.group(2) if match.group(2)
+                          else in_audio):
+                devices.append((match.group(1), match.group(1)))
+        elif platform == "darwin":
+            if "audio devices" in body:
+                in_audio = True
+            elif "video devices" in body:
+                in_audio = False
+            match = re.match(r"^\s*\[(\d+)\]\s+(.+)$", body)
+            if match and in_audio:
+                devices.append((match.group(1), match.group(2).strip()))
+        else:
+            match = re.match(r"^\s*\*?\s*(\S+)\s+\[(.+?)\]", body)
+            # ".monitor" is what the speakers play, not a microphone
+            if match and not match.group(1).endswith(".monitor"):
+                devices.append((match.group(1), match.group(2)))
+    return devices
+
+
+def list_microphones(ffmpeg: str) -> list:
+    """Microphones ffmpeg can open here; the first one is the default."""
+    if sys.platform.startswith("win"):
+        cmd = ["-list_devices", "true", "-f", "dshow", "-i", "dummy"]
+    elif sys.platform == "darwin":
+        cmd = ["-f", "avfoundation", "-list_devices", "true", "-i", ""]
+    else:
+        cmd = ["-sources", "pulse"]
+    try:
+        done = subprocess.run([ffmpeg, "-hide_banner"] + cmd,
+                              capture_output=True, timeout=15, **HIDDEN)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"could not list microphones: {exc}")
+        return []
+    text = (done.stdout + b"\n" + done.stderr).decode("utf-8", "replace")
+    found = parse_mic_devices(text, sys.platform)
+    if not sys.platform.startswith("win"):
+        found.insert(0, ("default", "System default"))
+    return found
+
+
+def mic_input_args(device: str) -> list:
+    """The ffmpeg input that opens one microphone on this system."""
+    if sys.platform.startswith("win"):
+        return ["-f", "dshow", "-i", f"audio={device}"]
+    if sys.platform == "darwin":
+        return ["-f", "avfoundation", "-i", f":{device or 'default'}"]
+    return ["-f", "pulse", "-i", device or "default"]
+
+
+class MicRecorder:
+    """Record one microphone take into memory until stop() is called."""
+
+    def __init__(self, ffmpeg: str, device: str = ""):
+        if not device and sys.platform.startswith("win"):
+            found = list_microphones(ffmpeg)
+            if not found:
+                raise RuntimeError("no microphone found")
+            device = found[0][0]
+        self.pcm = bytearray()
+        self.level = 0.0                      # RMS of the latest 100 ms
+        self.proc = subprocess.Popen(
+            [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"]
+            + mic_input_args(device)
+            + ["-vn", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE),
+               "-f", "s16le", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **HIDDEN)
+        self._err = _drain_stderr(self.proc)
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        step = BYTES_PER_SEC // 10
+        try:
+            while True:
+                piece = self.proc.stdout.read(step)
+                if not piece:
+                    return
+                self.pcm += piece
+                levels = frame_levels(piece)
+                self.level = sum(levels) / len(levels) if levels else 0.0
+        except (OSError, ValueError):
+            pass                              # the pipe closed: we stopped
+
+    @property
+    def seconds(self) -> float:
+        return len(self.pcm) / BYTES_PER_SEC
+
+    @property
+    def running(self) -> bool:
+        return self.proc.poll() is None
+
+    @property
+    def error(self) -> str:
+        return " | ".join(self._err[-2:])
+
+    def stop(self) -> bytes:
+        try:
+            self.proc.terminate()
+        except OSError:
+            pass
+        self._thread.join(timeout=3)
+        _kill(self.proc)
+        return bytes(self.pcm)
+
+
+def decode_audio_file(path: Path, ffmpeg: str) -> bytes:
+    """Any audio or video file as 16 kHz mono PCM."""
+    done = subprocess.run(
+        [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+         "-i", str(path), "-vn", "-sn", "-dn", "-ac", str(CHANNELS),
+         "-ar", str(SAMPLE_RATE), "-f", "s16le", "-"], capture_output=True,
+        **HIDDEN)
+    if done.returncode != 0 and not done.stdout:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(lines[-1][:160] if lines else "ffmpeg failed")
+    return done.stdout
+
+
+def split_at_pauses(pcm: bytes, max_sec: float) -> list:
+    """Cut long audio into clips no longer than max_sec, between sentences."""
+    total = len(pcm) / BYTES_PER_SEC
+    if max_sec <= 0 or total <= max_sec:
+        return [(0.0, total)]
+    levels, spans, start = frame_levels(pcm), [], 0.0
+    while total - start > max_sec:
+        cut = quietest_point(levels, start + max_sec * 0.5, start + max_sec)
+        spans.append((start, cut))
+        start = cut
+    spans.append((start, total))
+    return spans
+
+
+def add_own_audio(args, pcm: bytes, station: Station, source: str,
+                  original: str = "", on_row=None) -> list:
+    """Save one take or file as clips, transcribe them, and return the rows.
+
+    Every clip is written as status=pending first, so closing the program or
+    losing the connection never loses a recording.
+    """
+    outdir = Path(args.outdir)
+    args._outdir = outdir
+    args.resume = False
+    args.drop_empty = False
+    lock = acquire_dataset_lock(outdir, "adding your own audio")
+    try:
+        state = RunState(float("inf"), outdir)
+        prime_from_manifest(state, args)
+        audio_dir = outdir / "audio" / station.id
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        now = utcnow()
+        segments = []
+        for start, end in split_at_pauses(pcm, float(args.split_sec)):
+            lo = int(start * SAMPLE_RATE) * SAMPLE_WIDTH
+            hi = int(end * SAMPLE_RATE) * SAMPLE_WIDTH
+            piece = pcm[lo:hi]
+            if not piece:
+                continue
+            seq = state.next_seq(station.id)
+            when = now - timedelta(seconds=len(pcm) / BYTES_PER_SEC - start)
+            path = audio_dir / (f"{station.id}__"
+                                f"{when.strftime('%Y%m%dT%H%M%SZ')}__"
+                                f"{seq:05d}.wav")
+            write_wav(path, piece)
+            seg = Segment(
+                station=station, path=path, seq=seq,
+                duration=len(piece) / BYTES_PER_SEC,
+                started_at=when.isoformat(timespec="seconds").replace(
+                    "+00:00", "Z"),
+                features={**analyze_pcm(piece), "source": source,
+                          "original_file": original})
+            state.persist_pending(build_pending_row(seg, args))
+            segments.append(seg)
+        if not getattr(args, "transcribe", True):
+            log(f"saved {len(segments)} clip(s) without transcribing; run "
+                f"`retry --retry-pending` when you are ready")
+            return []
+        worker = Labeller(0, args, state, queue.Queue())
+        rows = []
+        for seg in segments:
+            worker.label_segment(seg)
+            row = state.recent_rows[-1]
+            rows.append(row)
+            if on_row is not None:
+                on_row(row)
+        return rows
+    finally:
+        release_dataset_lock(lock)
+
+
+def cmd_record(args) -> int:
+    """Record the microphone and add the take to the dataset."""
+    if args.list_devices:
+        found = list_microphones(args.ffmpeg)
+        for value, name in found:
+            print(f"  {value}" + (f"   ({name})" if name != value else ""))
+        if not found:
+            log("no microphone found")
+        return 0 if found else 1
+    station = own_station(args.name, args.language)
+    try:
+        mic = MicRecorder(args.ffmpeg, args.device)
+    except (OSError, RuntimeError) as exc:
+        log(f"cannot record: {exc}")
+        return 2
+    limit = args.seconds or float("inf")
+    if args.seconds:
+        log(f"recording {args.seconds:g}s from the microphone - speak now")
+    else:
+        log("recording from the microphone - press Enter to finish")
+        done = threading.Event()
+
+        def wait_for_enter():
+            try:
+                sys.stdin.readline()
+            except (OSError, ValueError):
+                return
+            done.set()
+
+        threading.Thread(target=wait_for_enter, daemon=True).start()
+    try:
+        while mic.running and mic.seconds < limit:
+            if not args.seconds and done.is_set():
+                break
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        pass
+    pcm = mic.stop()
+    if args.seconds:
+        pcm = pcm[:int(args.seconds * SAMPLE_RATE) * SAMPLE_WIDTH]
+    if not pcm:
+        log(f"nothing was recorded: {mic.error or 'the microphone gave no audio'}")
+        return 2
+    log(f"recorded {len(pcm) / BYTES_PER_SEC:.1f}s as '{station.name}'")
+    return _finish_own_audio(args, [(pcm, "microphone", "")], station)
+
+
+def cmd_import(args) -> int:
+    """Add audio or video files you already have to the dataset."""
+    files = []
+    for name in args.files:
+        path = Path(name)
+        if path.is_dir():
+            files.extend(sorted(p for p in path.rglob("*")
+                                if p.suffix.lower() in AUDIO_FILE_TYPES))
+        elif path.is_file():
+            files.append(path)
+        else:
+            log(f"skipping {path}: not found")
+    if not files:
+        log("no audio files to import")
+        return 1
+
+    def takes():
+        for path in files:
+            try:
+                pcm = decode_audio_file(path, args.ffmpeg)
+            except (OSError, RuntimeError) as exc:
+                log(f"skipping {path.name}: {exc}")
+                continue
+            if not pcm:
+                log(f"skipping {path.name}: no audio in this file")
+                continue
+            log(f"importing {path.name} ({len(pcm) / BYTES_PER_SEC:.1f}s)")
+            yield pcm, "file", path.name
+
+    return _finish_own_audio(args, takes(),
+                             own_station(args.name, args.language))
+
+
+def _finish_own_audio(args, takes, station: Station) -> int:
+    rows, count = [], 0
+    try:
+        for pcm, source, original in takes:
+            count += 1
+            rows += add_own_audio(args, pcm, station, source, original)
+    except RuntimeError as exc:
+        log(f"cannot add audio: {exc}")
+        return 2
+    if not count:
+        return 1
+    for row in rows:
+        print(f"\n[{row['id']}] {row.get('text') or '(' + (row.get('note') or row.get('error') or 'no speech') + ')'}")
+    write_exports(Path(args.outdir), load_station_contexts(args.config) or None)
+    return 0
+
+
+# --------------------------------------------------------------------------
+# training: the dataset as a folder that can train an STT or TTS model
+# --------------------------------------------------------------------------
+TRAIN_KINDS = {"stt": "speech-to-text", "tts": "text-to-speech"}
+STT_CLIP_SEC = 28.0                 # Whisper hears 30 seconds at a time
+TTS_CLIP_SEC = 14.0                 # voice models learn from single sentences
+MIN_TRAIN_CLIP_SEC = 1.0
+MY_MODEL_PORT = 8009
+VOICE_NOTICE = ("A text-to-speech model copies the voice it learns from. Only "
+                "continue if this is your own voice, or the speaker agreed to "
+                "have a synthetic version of it made.")
+
+
+def training_files() -> Path:
+    """The scripts that are copied into every training folder."""
+    return resource_path("training")
+
+
+def is_own_voice(row: dict) -> bool:
+    return row.get("source") in ("microphone", "file")
+
+
+def word_positions(text: str, words: list):
+    """Where each timed word starts in the transcript, or None if they differ."""
+    low, at, found = text.casefold(), 0, []
+    if len(low) != len(text):
+        return None
+    for word in words:
+        spot = low.find(word["word"].strip().casefold(), at)
+        if spot < 0:
+            return None
+        found.append(spot)
+        at = spot + len(word["word"].strip())
+    return found
+
+
+def training_pieces(text: str, seconds: float, words: list,
+                    max_sec: float) -> list:
+    """[(start, end, text), ...] no longer than max_sec, cut between words.
+
+    An empty list means the clip is too long and has no word timings, so
+    nobody knows which words belong to which half.
+    """
+    if seconds <= max_sec:
+        return [(0.0, seconds, text)]
+    if not words:
+        return []
+    spots = word_positions(text, words)
+    pieces, first = [], 0
+    while first < len(words):
+        begin = max(words[first - 1]["end"] if first else 0.0,
+                    words[first]["start"] - 0.2)
+        last = first
+        while (last + 1 < len(words)
+               and words[last + 1]["end"] + 0.2 - begin <= max_sec):
+            last += 1
+        if last + 1 < len(words):
+            # stop at the longest pause in the second half, a full stop first
+            def pause(i):
+                gap = words[i + 1]["start"] - words[i]["end"]
+                return gap + (0.5 if words[i]["word"][-1:] in _SENTENCE_END
+                              else 0.0)
+            late = [i for i in range(first, last + 1)
+                    if words[i]["end"] - begin >= max_sec * 0.5]
+            last = max(late or [last], key=pause)
+        end = min(words[last + 1]["start"] if last + 1 < len(words)
+                  else seconds, words[last]["end"] + 0.3)
+        if spots:
+            stop = spots[last + 1] if last + 1 < len(words) else len(text)
+            said = text[0 if first == 0 else spots[first]:stop].strip()
+        else:
+            said = ""
+            for word in words[first:last + 1]:
+                said = join_text(said, word["word"])
+        if end - begin <= max_sec + 0.5:       # one absurdly long "word"
+            pieces.append((begin, end, said))
+        first = last + 1
+    return pieces
+
+
+def why_not_trainable(row: dict, kind: str, checked_only: bool) -> str:
+    """The reason a dataset row cannot teach a model, or ''."""
+    if row.get("status") != "ok" or not str(row.get("text") or "").strip():
+        return "no transcript"
+    if not row.get("keep") or not row.get("audio_path"):
+        return "excluded by you"
+    if kind == "tts" and not is_own_voice(row):
+        return "radio, not your own recording"
+    if needs_check(row):
+        return "needs checking first"
+    if checked_only and not row.get("reviewed"):
+        return "not checked by a person"
+    return ""
+
+
+def training_language(row: dict, fallback: str = "") -> str:
+    """Short language code. What the speaker was known to speak comes first."""
+    for value in (row.get("station_language"), row.get("asr_lang"), fallback):
+        code = norm_lang(value or "")
+        if code and code not in ("unknown", "und", "auto"):
+            return code
+    return ""
+
+
+def plan_training(rows: list, outdir: Path, kind: str, checked_only=False,
+                  languages=(), voice: str = "", fallback_language: str = ""):
+    """(pieces, skipped): what goes into the training folder, and what not.
+
+    pieces hold dicts with row, start, end, text, language; skipped counts
+    clips per reason.
+    """
+    limit = TTS_CLIP_SEC if kind == "tts" else STT_CLIP_SEC
+    wanted = {norm_lang(x) for x in languages if x}
+    pieces, skipped, seen = [], {}, set()
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for row in rows:
+        reason = why_not_trainable(row, kind, checked_only)
+        language = training_language(row, fallback_language)
+        if not reason and not language:
+            reason = "language unknown (set it with --language)"
+        if not reason and wanted and language not in wanted:
+            reason = "another language"
+        if not reason and voice and row.get("station_id") != voice:
+            reason = "another voice"
+        if not reason and not (outdir / row["audio_path"]).is_file():
+            reason = "audio file missing"
+        if reason:
+            skip(reason)
+            continue
+        words = []
+        if row.get("words_json") and not row.get("edited"):
+            try:
+                words = normalize_word_timings(json.loads(
+                    (outdir / row["words_json"]).read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+        cuts = training_pieces(str(row["text"]).strip(),
+                               float(row.get("duration_sec") or 0), words,
+                               limit)
+        if not cuts:
+            skip(f"longer than {limit:.0f}s without word timings")
+        for start, end, text in cuts:
+            key = normalise_for_compare(text)
+            if not key or end - start < MIN_TRAIN_CLIP_SEC:
+                skip("shorter than a second")
+            elif len(key) > 20 and key in seen:       # adverts and jingles
+                skip("repeats another clip")
+            else:
+                seen.add(key)
+                pieces.append({"row": row, "start": start, "end": end,
+                               "text": " ".join(text.split()),
+                               "language": language})
+    return pieces, skipped
+
+
+def split_for_training(pieces: list) -> dict:
+    """About 80% train, 10% validation, 10% test, the same way every time.
+
+    Pieces of one recording stay together, so the test is made of recordings
+    the model really never heard. With few recordings that is impossible and
+    single pieces are divided instead.
+    """
+    def order(value):
+        return hashlib.sha1(str(value).encode("utf-8")).hexdigest()
+
+    recordings = {p["row"]["id"] for p in pieces}
+    whole = len(recordings) >= 10
+
+    def group(piece):
+        return (piece["row"]["id"] if whole
+                else f"{piece['row']['id']}@{piece['start']:.2f}")
+
+    names = sorted({group(p) for p in pieces}, key=order)
+    few = max(1, round(len(names) * 0.1)) if len(names) >= 3 else 0
+    part = {name: ("test" if i < few else "validation" if i < 2 * few
+                   else "train") for i, name in enumerate(names)}
+    out = {"train": [], "validation": [], "test": []}
+    for piece in pieces:
+        out[part[group(piece)]].append(piece)
+    return out
+
+
+def even_loudness(pcm: bytes) -> bytes:
+    """Trim the silence around a sentence and bring it to a common volume."""
+    levels = frame_levels(pcm)
+    span = speech_span(voiced_flags(levels))
+    if span:
+        lo = int(max(0.0, span[0] - 0.25) * SAMPLE_RATE) * SAMPLE_WIDTH
+        hi = int((span[1] + 0.25) * SAMPLE_RATE) * SAMPLE_WIDTH
+        pcm = pcm[lo:hi]
+    samples = array.array("h")
+    samples.frombytes(pcm)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    peak = max((abs(s) for s in samples), default=0)
+    loud = (sum(s * s for s in samples) / max(1, len(samples))) ** 0.5
+    if not peak or not loud:
+        return pcm
+    gain = min(3277 / loud, 31000 / peak)              # -20 dBFS, no clipping
+    samples = array.array("h", (int(s * gain) for s in samples))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+def azure_text(text: str, language: str) -> str:
+    """Azure wants plain ASCII for English and no tabs or line breaks."""
+    text = " ".join(text.split())
+    if language != "en":
+        return text
+    for old, new in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'),
+                     ("\u201d", '"'), ("\u2013", "-"), ("\u2014", "--"),
+                     ("\u2026", "...")):
+        text = text.replace(old, new)
+    return (unicodedata.normalize("NFKD", text).encode("ascii", "ignore")
+            .decode("ascii"))
+
+
+def write_azure_zips(folder: Path, kind: str, clips: list) -> list:
+    """Upload-ready files for Azure Custom Speech, or custom voice for TTS.
+
+    Limits from the Azure documentation: 2 GB and 10,000 files per zip, WAV
+    16 kHz mono, "name<TAB>text" lines, and a byte order mark except for
+    English.
+    """
+    made, groups = [], {}
+    for clip in clips:
+        use = "test" if clip["split"] == "test" and kind == "stt" else "train"
+        groups.setdefault((clip["language"], use), []).append(clip)
+    for (language, use), items in sorted(groups.items()):
+        batches, size = [[]], 0
+        for clip in items:
+            weight = (folder / clip["file"]).stat().st_size
+            if batches[-1] and (len(batches[-1]) >= 9000
+                                or size + weight > 1.9e9):
+                batches.append([])
+                size = 0
+            batches[-1].append(clip)
+            size += weight
+        encoding = "ascii" if language == "en" else "utf-8-sig"
+        for n, batch in enumerate(batches, 1):
+            more = f"-{n}" if len(batches) > 1 else ""
+            name = (f"azure-custom-{'speech' if kind == 'stt' else 'voice'}"
+                    f"-{language}-{use}{more}")
+            lines = "".join(
+                f"{Path(c['file']).name if kind == 'stt' else Path(c['file']).stem}"
+                f"\t{azure_text(c['text'], language)}\n" for c in batch)
+            with zipfile.ZipFile(folder / f"{name}.zip", "w",
+                                 zipfile.ZIP_DEFLATED) as archive:
+                for clip in batch:
+                    archive.write(folder / clip["file"],
+                                  Path(clip["file"]).name)
+                if kind == "stt":
+                    archive.writestr("trans.txt", lines.encode(encoding))
+            made.append(f"{name}.zip")
+            if kind == "tts":             # custom voice takes the text apart
+                (folder / f"{name}.txt").write_bytes(lines.encode(encoding))
+                made.append(f"{name}.txt")
+    return made
+
+
+LAUNCH_BAT = """@echo off\r
+cd /d "%~dp0"\r
+where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")\r
+%PY% run.py {script} %*\r
+if errorlevel 1 echo If Python is missing, install it from https://www.python.org\r
+pause\r
+"""
+LAUNCH_SH = """#!/bin/sh
+cd "$(dirname "$0")" && exec python3 run.py {script} "$@"
+"""
+
+TRAINING_README = """{title}
+Made by RaDUO on {date} from {clips} clips, {length} of audio ({languages}).
+
+START
+  Windows        double-click start_training.bat
+  macOS, Linux   sh start_training.sh
+  Python 3.10 or newer is needed. Everything else is installed on the first
+  run (2 to 6 GB) into the .venv folder next to this one. An NVIDIA graphics
+  card is strongly recommended; without one, copy this folder to a computer or
+  cloud notebook that has one. It holds everything that is needed.
+
+{how}
+WHEN IT IS DONE
+{use}
+USE THE SAME CLIPS SOMEWHERE ELSE
+{formats}
+BEFORE YOU SHARE A MODEL
+  A model can repeat what it was trained on. Recordings, transcripts and voices
+  belong to other people: check that you may use and publish them. See RaDUO's
+  Terms of Use.
+"""
+STT_HOW = """CHOICES
+  start_training --base openai/whisper-large-v3-turbo   better, needs more memory
+  start_training --base openai/whisper-tiny             quick try-out
+  start_training --from-scratch                         your own model from zero;
+                                                        needs hundreds of hours
+  start_training --batch 4                              if memory runs out
+  The error rate is measured before and after on clips the model never saw.
+"""
+STT_USE = """  Press "Use my model" on RaDUO's Train page (or run: radio_dataset.py use-model
+  stt). RaDUO then offers "My trained model" next to the others. Without RaDUO:
+  use_model serves it at http://127.0.0.1:8009/v1 like OpenAI's API, and
+  use_model recording.wav prints one transcript.
+"""
+STT_FORMATS = """  data/                 Hugging Face: load_dataset("audiofolder", data_dir="data")
+  train.jsonl etc.      NVIDIA NeMo style manifest, with validation and test
+  azure-custom-*.zip    Azure Custom Speech, if you asked for it. Azure wants
+                        numbers written as words: {digits} line(s) here contain
+                        digits.
+"""
+TTS_HOW = """ONLY WITH PERMISSION
+  {notice}
+
+CHOICES
+  start_training --steps 1000      a quick first impression
+  start_training --from-scratch    your own voice model from zero; many hours
+  start_training --batch 4         if memory runs out
+  30 minutes of clean speech is a sensible minimum. SpeechT5, the model used
+  here, learned English; other languages are experimental with it. Piper (see
+  below) is the better choice for them.
+"""
+TTS_USE = """  Listen to my-model/sample1-before.wav and sample1-after.wav. Then double-click
+  use_model and type a sentence, or run: use_model "Good morning"
+"""
+TTS_FORMATS = """  wavs/ + metadata.csv  the LJSpeech layout (name|text|text) that most voice
+                        trainers read, for example Piper and Coqui TTS:
+                        https://github.com/OHF-Voice/piper1-gpl
+                        https://github.com/idiap/coqui-ai-TTS
+                        The clips are 16 kHz mono.
+  azure-custom-*        Azure custom voice, if you asked for it
+"""
+
+
+def write_training_folder(outdir: Path, folder: Path, kind: str, pieces: list,
+                          azure: bool = False, on_step=None) -> dict:
+    """Write clips, transcripts and scripts. Returns a summary."""
+    marker = folder / "pack.json"
+    if folder.exists() and any(folder.iterdir()):
+        if not marker.exists():
+            raise RuntimeError(f"{folder} already holds other files; choose an "
+                               f"empty folder")
+        # a finished model belongs to the clips it learned from: keep it aside
+        if (folder / "my-model").exists():
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            (folder / "my-model").rename(folder / f"my-model-{stamp}")
+        # everything below was written by an earlier run of this function
+        for old in ("data", "wavs"):
+            shutil.rmtree(folder / old, ignore_errors=True)
+        for old in folder.glob("azure-custom-*"):
+            old.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{}", encoding="utf-8")
+
+    clips, used = [], {}
+    parts = split_for_training(pieces)
+    if kind == "tts":            # a voice is judged by ear, not by a test score
+        parts["train"] += parts.pop("test")
+    loaded = (None, b"")
+    for split, members in parts.items():
+        for piece in members:
+            row = piece["row"]
+            if loaded[0] != row["id"]:
+                loaded = (row["id"], read_clip(outdir / row["audio_path"])[1])
+            pcm = loaded[1]
+            if not pcm:
+                continue
+            lo, hi = (int(t * SAMPLE_RATE) * SAMPLE_WIDTH
+                      for t in (piece["start"], piece["end"]))
+            pcm = pcm[lo:hi]
+            if kind == "tts":
+                pcm = even_loudness(pcm)
+            number = used[row["id"]] = used.get(row["id"], 0) + 1
+            name = f"{slugify(row['id'])}_{number:02d}.wav"
+            rel = f"wavs/{name}" if kind == "tts" else f"data/{split}/{name}"
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            write_wav(folder / rel, pcm)
+            clips.append({"file": rel, "split": split, "text": piece["text"],
+                          "language": piece["language"],
+                          "duration": round(len(pcm) / BYTES_PER_SEC, 3),
+                          "clip": row["id"], "speaker": row.get("station_id")})
+            if on_step:
+                on_step(len(clips), len(pieces))
+
+    for split in parts:
+        mine = [c for c in clips if c["split"] == split]
+        with (folder / f"{split}.jsonl").open("w", encoding="utf-8") as fh:
+            for c in mine:
+                fh.write(json.dumps(
+                    {"audio_filepath": c["file"], "duration": c["duration"],
+                     "text": c["text"], "language": c["language"],
+                     "speaker": c["speaker"], "source_clip": c["clip"]},
+                    ensure_ascii=False) + "\n")
+        if kind == "stt" and mine:
+            with (folder / "data" / split / "metadata.csv").open(
+                    "w", encoding="utf-8", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["file_name", "transcription", "language",
+                            "duration"])
+                for c in mine:
+                    w.writerow([Path(c["file"]).name, c["text"], c["language"],
+                                c["duration"]])
+    if kind == "tts":
+        with (folder / "metadata.csv").open("w", encoding="utf-8",
+                                            newline="\n") as fh:
+            for c in clips:
+                text = c["text"].replace("|", " ")
+                fh.write(f"{Path(c['file']).stem}|{text}|{text}\n")
+
+    here = training_files()
+    for source, target in (("run.py", "run.py"),
+                           (f"train_{kind}.py", "train.py"),
+                           (f"use_{kind}.py", "use.py"),
+                           (f"requirements-{kind}.txt", "requirements.txt")):
+        shutil.copyfile(here / source, folder / target)
+    for name, script in (("start_training", "train.py"),
+                         ("use_model", "use.py")):
+        (folder / f"{name}.bat").write_bytes(
+            LAUNCH_BAT.format(script=script).encode("ascii"))
+        (folder / f"{name}.sh").write_bytes(
+            LAUNCH_SH.format(script=script).encode("ascii"))
+
+    zips = write_azure_zips(folder, kind, clips) if azure else []
+    seconds = sum(c["duration"] for c in clips)
+    summary = {"kind": kind, "made_at": utcnow().isoformat(),
+               "clips": len(clips), "seconds": round(seconds, 1),
+               "languages": sorted({c["language"] for c in clips}),
+               "splits": {k: sum(c["split"] == k for c in clips)
+                          for k in parts}, "azure": zips}
+    digits = sum(any(ch.isdigit() for ch in c["text"]) for c in clips)
+    how, use, formats = ((STT_HOW, STT_USE, STT_FORMATS) if kind == "stt"
+                         else (TTS_HOW, TTS_USE, TTS_FORMATS))
+    (folder / "README.txt").write_text(TRAINING_README.format(
+        title=("TRAIN YOUR SPEECH-TO-TEXT MODEL" if kind == "stt"
+               else "TRAIN YOUR TEXT-TO-SPEECH VOICE"),
+        date=datetime.now().strftime("%Y-%m-%d"), clips=len(clips),
+        length=fmt_hms(seconds), languages=", ".join(summary["languages"]),
+        how=how.format(notice=textwrap.fill(
+            VOICE_NOTICE, 74, subsequent_indent="  ")), use=use,
+        formats=formats.format(digits=digits)), encoding="utf-8")
+    marker.write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return summary
+
+
+def training_folder(args) -> Path:
+    return Path(getattr(args, "folder", "") or
+                Path(args.outdir) / "training" / args.kind)
+
+
+def cmd_prepare(args) -> int:
+    """Turn the dataset into a folder that can train a model."""
+    outdir = Path(args.outdir)
+    rows = dedupe_rows(read_manifest(outdir / "metadata.jsonl"))
+    voice = ""
+    if args.kind == "tts":
+        voices = {r["station_id"]: r.get("station_name") for r in rows
+                  if is_own_voice(r) and r.get("station_id")}
+        if not voices:
+            log("no recordings of your own yet. Add some with `record` or "
+                "`import`; radio clips are never used to build a voice, "
+                "because the people in them did not agree to it")
+            return 1
+        voice = (own_station(args.voice).id if args.voice
+                 else next(iter(voices)) if len(voices) == 1 else "")
+        if voice not in voices:
+            log("choose one voice with --voice: "
+                + ", ".join(str(v) for v in voices.values()))
+            return 2
+        if not args.i_have_permission:
+            log(VOICE_NOTICE)
+            log("to confirm this, add --i-have-permission")
+            return 2
+    pieces, skipped = plan_training(rows, outdir, args.kind, args.checked_only,
+                                    args.only_language, voice, args.language)
+    for reason, count in sorted(skipped.items(), key=lambda x: -x[1]):
+        log(f"  left out {count:>5}  {reason}")
+    if len(pieces) < 3:
+        log(f"only {len(pieces)} usable clip(s): nothing to train on yet")
+        return 1
+    folder = training_folder(args)
+    try:
+        summary = write_training_folder(outdir, folder, args.kind, pieces,
+                                        args.azure)
+    except (OSError, RuntimeError) as exc:
+        log(f"cannot write the training folder: {exc}")
+        return 2
+    log(f"{summary['clips']} clips / {fmt_hms(summary['seconds'])} ready in "
+        f"{folder}  " + " ".join(f"{k}={v}" for k, v in
+                                 summary["splits"].items()))
+    advice = training_advice(args.kind, summary["seconds"])
+    if advice:
+        log(advice)
+    log(f"next: train {args.kind}")
+    return 0
+
+
+def training_advice(kind: str, seconds: float) -> str:
+    hours = seconds / 3600
+    if kind == "tts" and hours < 0.5:
+        return ("under 30 minutes of speech: fine for a try-out, but record "
+                "more for a voice that sounds good")
+    if kind == "stt" and hours < 1:
+        return ("under an hour of speech: fine for a try-out, but expect "
+                "little improvement until there is more")
+    return ""
+
+
+def find_python() -> list:
+    """A Python that can create the training environment."""
+    if not getattr(sys, "frozen", False):
+        return [sys.executable]
+    for command in (["py", "-3"], ["python3"], ["python"]):
+        try:
+            done = subprocess.run(
+                command + ["-c", "import sys; print(sys.version_info >= (3, 10))"],
+                capture_output=True, text=True, timeout=20, **HIDDEN)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.stdout.strip() == "True":
+            return command
+    return []
+
+
+def training_command(folder: Path, script: str, options: list) -> list:
+    """The command that runs a script of a training folder."""
+    python = find_python()
+    if not python:
+        raise RuntimeError("training needs Python 3.10 or newer, which was not "
+                           "found. Install it from https://www.python.org and "
+                           "try again")
+    if not (folder / "run.py").exists():
+        raise RuntimeError(f"{folder} is not a training folder yet; prepare it "
+                           f"first")
+    return python + ["-u", str(folder / "run.py"), script] + options
+
+
+def cmd_train(args) -> int:
+    """Fine-tune a model, or build one from scratch, on a prepared folder."""
+    folder = training_folder(args)
+    if not (folder / "pack.json").exists():
+        code = cmd_prepare(args)
+        if code:
+            return code
+    options = []
+    if args.base:
+        options += ["--base", args.base]
+    if args.from_scratch:
+        options.append("--from-scratch")
+    if args.batch:
+        options += ["--batch", str(args.batch)]
+    if args.epochs and args.kind == "stt":
+        options += ["--epochs", f"{args.epochs:g}"]
+    if args.steps and args.kind == "tts":
+        options += ["--steps", str(args.steps)]
+    try:
+        return subprocess.call(training_command(folder, "train.py", options),
+                               env=outside_env())
+    except RuntimeError as exc:
+        log(str(exc))
+        return 2
+    except KeyboardInterrupt:
+        log("stopped. Run the same command to continue where it left off")
+        return 130
+
+
+def add_my_model(models_file) -> None:
+    """List the trained model with the others, so any page can choose it."""
+    profiles = load_profiles(models_file)
+    endpoint = f"http://127.0.0.1:{MY_MODEL_PORT}/v1/audio/transcriptions"
+    if any(p.get("endpoint") == endpoint for p in profiles):
+        return
+    routes = load_routes(models_file, profiles)
+    profiles.append({
+        "id": "my-trained-model", "label": "My trained model",
+        "kind": "openai", "endpoint": endpoint, "model": "my-model",
+        "notes": "Trained with RaDUO. Start it on the Train page, or with "
+                 "`use-model stt`, before you select it."})
+    save_profiles(models_file, profiles, include_tokens=True, routes=routes)
+    log(f"added 'My trained model' to {models_file}")
+
+
+def cmd_use_model(args) -> int:
+    """Serve the trained STT model to RaDUO, or speak with the trained voice."""
+    folder = training_folder(args)
+    if args.kind == "stt" and not args.words:
+        add_my_model(args.models_file)
+    options = list(args.words)
+    if args.kind == "tts" and args.out:
+        options += ["--out", str(Path(args.out).resolve())]
+    try:
+        return subprocess.call(training_command(folder, "use.py", options),
+                               env=outside_env())
+    except RuntimeError as exc:
+        log(str(exc))
+        return 2
+    except KeyboardInterrupt:
+        return 0
 
 
 # --------------------------------------------------------------------------
@@ -5445,7 +7229,8 @@ def save_probe_clip(url: str, ffmpeg: str, seconds: float, dest: Path) -> bool:
            "-t", str(seconds), "-i", url,
            "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-y", str(dest)]
     try:
-        subprocess.run(cmd, capture_output=True, timeout=seconds + 30)
+        subprocess.run(cmd, capture_output=True, timeout=seconds + 30,
+                       **HIDDEN)
     except subprocess.TimeoutExpired:
         return False
     return dest.exists() and dest.stat().st_size > 32_000
@@ -6146,13 +7931,17 @@ def cmd_adopt(args) -> int:
 
 
 GUIDE = """
-radio_dataset.py - capture live radio worldwide and auto-label it for ASR
-=========================================================================
+RaDUO - record speech, transcribe it, train a model with it
+===========================================================
 
 WHAT IT DOES
-  Records many radio stations at once, cuts each stream into random-length
-  clips (~20s / ~30s / up to 3 min), sends every clip to a speech-to-text
-  model, and writes a labelled dataset with region/country/language features.
+  Records many radio stations at once, your microphone or audio files, cuts
+  them into clips, sends every clip to one or more speech-to-text models, and
+  writes a labelled dataset with region/country/language features. That
+  dataset can fine-tune or build a speech model of your own.
+
+  Run it without a command to open the window. Everything below also has a
+  place there.
 
 LAYOUT
   source/stations.json      the station roster (edit this; optional - a
@@ -6165,7 +7954,9 @@ LAYOUT
     manifest.csv            full flat CSV, every field
     metadata.csv            training file, including audio-quality features
     word_timings/*.json     normalized word/start/end timing sidecars
+    transcripts.csv         every model's answer, when several were asked
     crosscheck_readable.csv model-vs-model comparison, worst rows first
+    training/<stt|tts>/     training folders, see TRAINING A MODEL
 
 FIRST RUN
   1. python radio_dataset.py init-config      # optional: writable roster
@@ -6176,7 +7967,10 @@ FIRST RUN
 EVERYDAY COMMANDS
   probe        check every stream, randomised clip length (--probe-seconds 4-10)
   collect      the main job: record + label. Ctrl+C once to stop cleanly.
-  retry        re-label failed, empty, or pending clips
+  record       record your own voice from the microphone and transcribe it
+  import       add audio or video files you already have
+  multi        ask more models about clips that are already in the dataset
+  retry        re-label failed, empty, cut-off or pending clips
   cleanup      preview interrupted/untranscribed audio; deletes only with an
                explicit category, --delete, and confirmation
   adopt        register legacy orphan WAVs as pending instead of deleting them
@@ -6185,14 +7979,53 @@ EVERYDAY COMMANDS
   stats        breakdowns by language / region / country / category / station
   discover     find new stations from radio-browser.info and verify them
   merge        fold another dataset folder into this one, re-numbering ids
+  prepare      make a training folder: prepare stt, or prepare tts
+  train        train it: fine-tune an existing model or start from scratch
+  use-model    serve your speech-to-text model, or let your voice speak
   init-config  write the built-in roster to source/stations.json
   guide        print this text
 
+YOUR OWN VOICE AND FILES
+    record                                    press Enter to stop
+    record --seconds 30 --name "Ana" --language english
+    record --list-devices
+    import interview.mp3 lecture.mp4 --name "Ana" --language english
+  Long recordings are split at pauses. In the window, open My voice.
+
+SEVERAL MODELS FOR THE SAME CLIP
+    collect --profile openrouter-whisper --also deepgram-nova-3 \
+            --also elevenlabs-scribe
+    multi --also deepgram-nova-3 --sample 50  for clips you already have
+  Every answer is kept. The one most models agree on becomes the transcript,
+  your main model wins a tie, and clips with little agreement are marked for
+  checking. Text you corrected or approved is never replaced. Each extra model
+  is one more request per clip, and is charged that way.
+
+EMPTY, SHORT AND CUT-OFF CLIPS
+  Before a clip is sent, its loudness is measured. A broken or silent file is
+  marked "no audio" without costing a request. If people speak but the answer
+  is empty, only the spoken part is sent again. If a transcript stops while
+  people are still talking, the rest is sent and joined on. If a request times
+  out, the clip is sent in two halves. Clips also run on for a moment so that
+  they end at a pause. Turn the repairs off with --recover off.
+
+TRAINING A MODEL
+    prepare stt --checked-only     folder with clips, transcripts and scripts
+    train stt                      fine-tune Whisper small on your clips
+    train stt --base openai/whisper-large-v3-turbo
+    train stt --from-scratch       your own weights, needs very much data
+    use-model stt                  serve it; RaDUO lists "My trained model"
+    train tts --i-have-permission  a voice made from your own recordings
+    use-model tts "Good morning"   writes a WAV file
+  The first run installs PyTorch into the training folder (2 to 6 GB). An
+  NVIDIA graphics card is strongly advised; the folder can be copied to a
+  computer that has one. --azure adds upload files for Azure Custom Speech.
+  A voice is only ever built from recordings of your own, never from radio.
+
 PICKING WHAT TO RECORD
-  In the GUI, open Collect -> Stations to record. Under "Quick select by",
-  choose Language, Country, Region, or Type/category and a value. Press
-  "Select only matching" for a focused run, "Add matching" to combine groups,
-  or "Remove matching" to exclude a group. Individual Use boxes still work.
+  In the window, open Radio. Search the station list, or choose Language,
+  Country, Region or Type and a value, then press "Only these", "Add" or
+  "Remove". Single stations are ticked by clicking their box.
 
   On the CLI, --only / --exclude match id, name, language, region, country or
   category/type:
@@ -6213,7 +8046,7 @@ WATCHING IT WORK
 CONFIGURING THE SPEECH-TO-TEXT MODEL
   A model is just three things: an endpoint, a model id and (maybe) a token.
   Saved sets of those live in source/models.json and are editable on the
-  Models tab, or straight from the command line:
+  Models page, or straight from the command line:
 
     collect --api http://my-server:8820/v1/audio/transcriptions \
             --model qwen3-asr
@@ -6237,7 +8070,7 @@ CONFIGURING THE SPEECH-TO-TEXT MODEL
                             key sent as 'Authorization: Basic ...'
 
   BUILT-IN PROVIDERS
-  Each of these is ready on the Models tab; add a key and select it. Nothing is
+  Each of these is ready on the Models page; add a key and select it. Nothing is
   called until you do, and every metered chain is announced before a run starts.
 
     qwen-local           self-hosted Qwen3-ASR, unmetered      (openai)
@@ -6329,7 +8162,7 @@ CONFIGURING THE SPEECH-TO-TEXT MODEL
   Reuse a saved profile instead of retyping:
     collect --profile elevenlabs-scribe
 
-  Saved fallback setup: on the Models tab, edit the primary model, add other
+  Saved fallback setup: on the Models page, edit the primary model, add other
   models under "try these next", put them in the desired order, then Save to
   file. The order is retained in source/models.json. From the CLI, --fallback
   is repeatable and follows the selected profile's saved fallbacks:
@@ -6341,7 +8174,7 @@ CONFIGURING THE SPEECH-TO-TEXT MODEL
   is what runs when it errors. So "English goes to Qwen, and if Qwen fails use
   another endpoint" is two settings:
 
-    1. Models tab -> select the Qwen model -> Edit -> under "If this gateway
+    1. Models page -> select the Qwen model -> Edit -> under "If this gateway
        errors or is overloaded, try these next (in order)" add the backup
        (another self-hosted endpoint, RevoLab Aisyah, ElevenLabs Scribe ...).
     2. Routes -> Language: english -> use model: Qwen -> Set route.
@@ -6361,7 +8194,7 @@ CONFIGURING THE SPEECH-TO-TEXT MODEL
 
 CLASS BALANCE
   A speech model trained on 4 hours of Malay and 20 minutes of Tamil learns
-  Malay. The Dataset tab, `stats`, and dataset.xlsx all report how evenly the
+  Malay. The Dataset page, `stats`, and dataset.xlsx all report how evenly the
   usable audio is spread, per language, region, country, and category.
 
   Balance is measured on usable audio only -- kept clips that have a transcript
@@ -6399,7 +8232,7 @@ CLASS BALANCE
   covers only the station's own language -- Malay stations also accept
   Indonesian transcripts for scoring, but an indonesian route never captures
   them. Every run prints "route <language> -> <model>" for each route, plus a
-  warning when a routed gateway has no usable key, and the Models tab writes
+  warning when a routed gateway has no usable key, and the Models page writes
   models and routes straight to source/models.json so a restart keeps them
   (tokens typed into the UI are still never written).
 
@@ -6417,7 +8250,7 @@ CLASS BALANCE
   reports them; retry refreshes these fields and clears obsolete word-timing
   references and stale provider provenance.
 
-  Tokens: prefer --token-env VAR (or the env-var field on the Models tab) so
+  Tokens: prefer --token-env VAR (or the env-var field on the Models page) so
   the secret never reaches disk. --token works too but lands in your shell
   history, and saving a typed token to source/models.json stores it in plain
   text -- the UI asks first.
@@ -6430,7 +8263,7 @@ CLASS BALANCE
   gateway is not abandoned. Only when every key is parked does the chain move
   on to the next gateway.
 
-  Adding a key never means creating a second model. The API Keys tab has one
+  Adding a key never means creating a second model. The API keys page has one
   button, "Add key...": paste the key, choose which model it belongs to, press
   Add. That is the whole procedure -- no environment variable to invent, no
   naming scheme, no duplicate profile. The same list is also editable inside a
@@ -6438,7 +8271,8 @@ CLASS BALANCE
 
   WHAT HAPPENS WHEN A KEY GOES WRONG
     rejected (401/403)   disabled at once and skipped from then on, so no later
-                         clip waits on it; press Re-enable after fixing it
+                         clip waits on it; press "Switch on again" when
+                         it is fixed
     out of allowance     rested for --key-cooldown seconds, then tried again
     (402/429)
     allowance used up    retired by this tool before a request is even sent
@@ -6455,7 +8289,7 @@ CLASS BALANCE
     characters                  transcript characters returned
     tokens                      estimated as characters / 4
 
-  Set it with "Edit key..." (or when adding the key) and the API Keys tab
+  Set it with "Edit..." (or when adding the key) and the API keys page
   shows, per key: which model it belongs to, where it came from, its status,
   the clip it is working on right now, used, allowance, remaining, clip count,
   audio sent, last use and last error. Rows are tinted while busy, resting,
@@ -6463,7 +8297,7 @@ CLASS BALANCE
   raw counters, so nothing is lost. "Reset usage" zeroes the counters when the
   provider's billing period rolls over.
 
-  Double-click a key (or "Edit key...") to rename it, change its allowance, or
+  Double-click a key (or "Edit...") to rename it, change its allowance, or
   paste a renewed key into the same slot -- the name and allowance carry over
   and usage restarts at zero, because the provider's quota did too. Keys that
   come from an environment variable are changed by editing that variable.
@@ -6503,7 +8337,7 @@ LANGUAGES
   Names, two-letter codes, three-letter codes and BCP-47 tags all normalise to
   the same canonical code, so "malay", "ms", "msa", "may", "zsm" and "ms-MY"
   are one language, and "zh-yue" is Cantonese rather than Mandarin. The
-  Transcripts tab language picker lists every one of them.
+  Transcripts page language picker lists every one of them.
 
   Note: eleven_v3 / eleven_multilingual_v2 etc. are TEXT-TO-SPEECH models and
   are rejected here. The speech-to-text models are scribe_v1,
@@ -6549,9 +8383,9 @@ KEEPING THE DATASET CLEAN AND RECOVERING INTERRUPTED RUNS
     cleanup --category asr_error --category empty --category excluded --delete
 
   pending, asr_error, successful-empty, and hand-excluded clips are retryable
-  or deliberate states and are never included by default. The GUI Dataset tab
-  has the same scoped audit and a second confirmation, plus a one-click
-  "Delete unusable clips" button covering exactly asr_error + empty + excluded:
+  or deliberate states and are never included by default. The GUI Dataset page
+  has the same scoped audit and a second confirmation, plus "Clean up" ->
+  "Delete audio that cannot be used", covering asr_error + empty + excluded:
   everything that can never reach the training export, leaving pending clips
   and orphan/partial files alone. Deletion is refused if the exact previewed
   file set changes before confirmation. Retry first, delete second: a failed
@@ -6567,8 +8401,8 @@ KEEPING THE DATASET CLEAN AND RECOVERING INTERRUPTED RUNS
     purge --delete                  preview, then type REMOVE
     purge --category failed --category pending --delete --yes
 
-  The Transcripts tab has a one-click equivalent, the button labelled
-  "Remove failed / pending rows...". It previews every class at once, itemises
+  The Transcripts page has the same under "Clean up" -> "Remove failed and
+  pending rows...". It previews every class at once, itemises
   the counts, says how many are still retryable, then removes the rows and
   their audio in one go. Row classes:
   failed, pending, empty, excluded, deleted. A row with a usable transcript is
@@ -6581,7 +8415,7 @@ KEEPING THE DATASET CLEAN AND RECOVERING INTERRUPTED RUNS
   changes between preview and confirmation, and blocked while a run is active.
 
   FIXING A WRONG LANGUAGE
-  The Transcripts tab has a "Detected language" box. When the transcript is
+  The Transcripts page has a "Language" box. When the transcript is
   correct but the language was auto-detected wrongly, pick the right one and
   press "Save language": asr_lang, asr_lang_norm, and lang_match are rewritten,
   the machine's guess is kept in asr_lang_original, asr_lang_prob is cleared
@@ -6618,10 +8452,13 @@ def cmd_about(args) -> int:                                # noqa: ARG001
 # ==========================================================================
 # desktop app (tkinter, bundled with Python -- no extra install)
 #
-#   Sources     test / add / edit / enable / discover radio stations
-#   Collect     choose how long to run, then watch every station live
-#   Transcripts labels as they arrive, click one to read it in full
-#   Dataset     browse what has been collected and open the exports
+#   Home           what is still missing, and where to start
+#   Radio          choose stations and length, then watch them live
+#   My voice       record the microphone or import files
+#   Transcripts    listen, correct, approve, compare models
+#   Dataset        what there is, how balanced it is, exports
+#   Train a model  speech to text, or a voice of one's own
+#   Stations, Models, API keys, Activity log, About and terms
 # ==========================================================================
 STATION_FIELDS = [
     ("id", "Station ID", "lowercase, no spaces (used as the folder name)"),
@@ -6636,7 +8473,7 @@ STATION_FIELDS = [
     ("notes", "Notes", "optional"),
 ]
 
-# Friendly Collect-tab labels mapped to the station metadata keys. "Type" is
+# Friendly labels mapped to the station metadata keys. "Type" is
 # the UI name users expect; it is stored as "category" in dataset metadata.
 PICK_GROUP_FIELDS = {
     "Language": "language",
@@ -6682,7 +8519,7 @@ class CleanupScopeDialog:
             ttk.Checkbutton(frame, text=labels[category], variable=var).pack(
                 anchor="w", pady=2)
         ttk.Label(
-            frame, foreground="#a33", justify="left", wraplength=620,
+            frame, style="Warn.TLabel", justify="left", wraplength=620,
             text="Recommended: retry pending/ASR-error clips instead of deleting "
                  "them. Existing dataset files are never removed automatically."
         ).pack(anchor="w", pady=(10, 4))
@@ -6783,7 +8620,7 @@ class ApiKeyDialog:
                                 state="readonly", values=list(KEY_UNITS))
         unit_box.grid(row=1, column=3, sticky="w")
         self.unit_hint = tk.StringVar(value=KEY_UNIT_HELP["minutes"])
-        ttk.Label(box, textvariable=self.unit_hint, foreground="#666"
+        ttk.Label(box, textvariable=self.unit_hint, style="Muted.TLabel"
                   ).grid(row=2, column=0, columnspan=4, sticky="w",
                          pady=(6, 0))
         unit_box.bind("<<ComboboxSelected>>", lambda e: self.unit_hint.set(
@@ -6869,11 +8706,12 @@ class KeyAllowanceDialog:
         unit_box.grid(row=2, column=3, sticky="w")
         self.hint = tk.StringVar(value=KEY_UNIT_HELP.get(
             row.get("unit", "minutes"), ""))
-        ttk.Label(frame, textvariable=self.hint, foreground="#666").grid(
+        ttk.Label(frame, textvariable=self.hint,
+                  style="Muted.TLabel").grid(
             row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
         unit_box.bind("<<ComboboxSelected>>", lambda e: self.hint.set(
             KEY_UNIT_HELP.get(self.unit.get(), "")))
-        ttk.Label(frame, foreground="#666", justify="left", wraplength=520,
+        ttk.Label(frame, style="Muted.TLabel", justify="left", wraplength=520,
                   text="0 means unmetered. Changing the unit re-reads the same "
                        "counters, so nothing is lost."
                   ).grid(row=4, column=0, columnspan=4, sticky="w",
@@ -6901,7 +8739,7 @@ class KeyAllowanceDialog:
                                 show="" if show.get() else "*")
                             ).grid(row=1, column=1, sticky="w", padx=(6, 0))
         else:
-            ttk.Label(frame, foreground="#666", justify="left", wraplength=520,
+            ttk.Label(frame, style="Muted.TLabel", justify="left", wraplength=520,
                       text=f"This key comes from {row['source']}. Change its "
                            f"value by editing that environment variable."
                       ).grid(row=5, column=0, columnspan=4, sticky="w",
@@ -6964,7 +8802,7 @@ class ProfileDialog:
             ttk.Label(f, text=label + ":").grid(row=i, column=0, sticky="e",
                                                pady=4, padx=(0, 8))
             if hint:
-                ttk.Label(f, text=hint, foreground="#666",
+                ttk.Label(f, text=hint, style="Muted.TLabel",
                           wraplength=330).grid(row=i, column=2, sticky="w",
                                                padx=(10, 0))
 
@@ -6996,7 +8834,7 @@ class ProfileDialog:
         self.model_entry = ttk.Entry(f, textvariable=self.model, width=52)
         self.model_entry.grid(row=3, column=1, sticky="w")
         self.model_hint = tk.StringVar()
-        ttk.Label(f, textvariable=self.model_hint, foreground="#666",
+        ttk.Label(f, textvariable=self.model_hint, style="Muted.TLabel",
                   wraplength=330).grid(row=3, column=2, sticky="w", padx=(10, 0))
 
         # Keys live in a list, not a text field: adding a second key to a
@@ -7026,7 +8864,7 @@ class ProfileDialog:
         keybox.grid(row=5, column=1, sticky="nsew", pady=(4, 0))
         self.key_list = tk.Listbox(keybox, height=3, width=44,
                                    exportselection=False,
-                                   font=("Consolas", 9))
+                                   font="TkFixedFont")
         self.key_list.pack(side="left", fill="both", expand=True)
         keybtns = ttk.Frame(keybox)
         keybtns.pack(side="left", fill="y", padx=(6, 0))
@@ -7039,7 +8877,7 @@ class ProfileDialog:
                    command=lambda: self._move_key(1)).grid(row=2, column=0,
                                                            pady=1)
         self.key_hint = tk.StringVar()
-        ttk.Label(f, textvariable=self.key_hint, foreground="#666",
+        ttk.Label(f, textvariable=self.key_hint, style="Muted.TLabel",
                   wraplength=330).grid(row=5, column=2, sticky="w",
                                        padx=(10, 0))
 
@@ -7091,7 +8929,7 @@ class ProfileDialog:
                    command=lambda: self._fb_move(-1)).grid(row=2, column=0)
         ttk.Button(right, text="Move down", width=10,
                    command=lambda: self._fb_move(1)).grid(row=2, column=1)
-        ttk.Label(right, foreground="#666", wraplength=230, justify="left",
+        ttk.Label(right, style="Muted.TLabel", wraplength=230, justify="left",
                   text="Point these at other gateways serving the same or an "
                        "equivalent model. A gateway that keeps failing is "
                        "paused for a while, then tried again."
@@ -7355,7 +9193,8 @@ class StationDialog:
             ttk.Entry(frame, textvariable=var, width=width).grid(
                 row=i, column=1, sticky="w", pady=3)
             if hint:
-                ttk.Label(frame, text=hint, foreground="#666").grid(
+                ttk.Label(frame, text=hint,
+                          style="Muted.TLabel").grid(
                     row=i, column=2, sticky="w", padx=(8, 0))
 
         row = len(STATION_FIELDS)
@@ -7413,7 +9252,7 @@ class DiscoverDialog:
 
         ttk.Label(outer, text="Choose any combination. Each selection is one "
                               "search; results are tested before being added.",
-                  foreground="#555").pack(anchor="w", pady=(0, 8))
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
 
         lists = ttk.Frame(outer)
         lists.pack(fill="both", expand=True)
@@ -7470,7 +9309,7 @@ class DiscoverDialog:
         self._country_codes = []
         self._fill_countries()
 
-        ttk.Label(outer, foreground="#666",
+        ttk.Label(outer, style="Muted.TLabel",
                   text="Ctrl+click for several, Shift+click for a range. "
                        "Leave a list empty to ignore it.").pack(anchor="w",
                                                                 pady=(6, 0))
@@ -7499,14 +9338,14 @@ class DiscoverDialog:
             text="match language AND country together").pack(side="left")
         self.mode_hint = tk.StringVar()
         ttk.Label(mode, textvariable=self.mode_hint,
-                  foreground="#666").pack(side="left", padx=(10, 0))
+                  style="Muted.TLabel").pack(side="left", padx=(10, 0))
         self._update_mode_hint()
 
         btns = ttk.Frame(outer)
         btns.pack(fill="x", pady=(12, 0))
         self.warn = tk.StringVar()
         ttk.Label(btns, textvariable=self.warn,
-                  foreground="#b00").pack(side="left")
+                  style="Warn.TLabel").pack(side="left")
         ttk.Button(btns, text="Cancel", command=self.top.destroy).pack(
             side="right", padx=4)
         ttk.Button(btns, text="Search", command=self._go).pack(side="right")
@@ -7558,6 +9397,949 @@ class DiscoverDialog:
         self.top.destroy()
 
 
+# --------------------------------------------------------------------------
+# look and feel, shared by the window and every dialog
+# --------------------------------------------------------------------------
+THEMES = {
+    "dark": {
+        "page": "#0e1115", "bg": "#171b21", "side": "#12151a",
+        "soft": "#1d232b", "hover": "#262d36", "border": "#2b323b",
+        "line": "#3d4651", "text": "#e8ecf0", "muted": "#9ba6b2",
+        "faint": "#6d7884", "accent": "#34c3a3", "accent_hover": "#4dd3b5",
+        "on_accent": "#05241d", "accent_soft": "#15332d",
+        "accent_ink": "#5fd6bb", "record": "#cf3d36",
+        "record_hover": "#dd544d", "ok": "#4cc38a", "warn": "#e5ac45",
+        "row_bad": "#3b2023", "row_good": "#17332a", "row_busy": "#392f1a",
+        "row_info": "#1b2d3f", "select": "#1f4a42",
+        # what a clip's state looks like in charts and lists
+        "approved": "#35b86a", "ready": "#4f93e6", "check": "#c48a1a",
+        "empty": "#7f8b97", "failed": "#ee5f6c", "excluded": "#4a545f",
+    },
+    "light": {
+        "page": "#f3f5f7", "bg": "#ffffff", "side": "#ffffff",
+        "soft": "#f4f6f8", "hover": "#e8ecef", "border": "#dfe4e9",
+        "line": "#c3ccd5", "text": "#1b1f24", "muted": "#5a6673",
+        "faint": "#7d8894", "accent": "#0f766e", "accent_hover": "#0b5a54",
+        "on_accent": "#ffffff", "accent_soft": "#dff1ee",
+        "accent_ink": "#0b5a54", "record": "#c22f28",
+        "record_hover": "#9c231d", "ok": "#1a7f4b", "warn": "#9a5b00",
+        "row_bad": "#fde8e7", "row_good": "#e6f5ec", "row_busy": "#fff5d9",
+        "row_info": "#e4f1fb", "select": "#cfe9e5",
+        "approved": "#1a9e4b", "ready": "#3a7fc8", "check": "#e8a013",
+        "empty": "#9aa4af", "failed": "#d23c3c", "excluded": "#cdd4db",
+    },
+}
+UI = dict(THEMES["dark"])                  # the colours in use
+
+
+def sharp_on_windows() -> None:
+    """Draw at the real resolution instead of a blurry stretched one."""
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):
+            pass
+
+
+# the states a clip can be in; each has a colour of the same name in THEMES
+STATES = {
+    "approved": "Approved", "ready": "Transcribed", "check": "Needs checking",
+    "empty": "No speech", "excluded": "Excluded", "failed": "Failed or waiting",
+}
+
+
+def clip_state(row: dict) -> str:
+    """Which of STATES a dataset row is in."""
+    if row.get("status") != "ok":
+        return "failed"
+    if row.get("keep") is False and row.get("text"):
+        return "excluded"
+    if row.get("reviewed"):
+        return "approved" if row.get("text") else "empty"
+    if not row.get("text"):
+        return "empty"
+    return "check" if needs_check(row) else "ready"
+
+
+def picture(root, wide: int, high: int, shapes: list, grid: float = 24):
+    """Draw simple shapes into a smooth, transparent image.
+
+    Tk cannot draw smooth lines itself and image files would only be sharp at
+    one screen scale. Coordinates run from 0 to `grid` over the height.
+    Shapes: ("line", colour, width, points), ("disc", colour, x, y, radius),
+    ("ring", colour, width, x, y, radius) and
+    ("box", colour, width or 0 to fill, x0, y0, x1, y1, radius).
+    """
+    import struct
+    import tkinter as tk
+    import zlib
+
+    unit = grid / high
+
+    def distance(shape, x, y):
+        kind = shape[0]
+        if kind == "disc":
+            return math.hypot(x - shape[2], y - shape[3]) - shape[4]
+        if kind == "ring":
+            return abs(math.hypot(x - shape[3], y - shape[4]) - shape[5]) \
+                - shape[2] / 2
+        if kind == "box":
+            _, _, width, x0, y0, x1, y1, r = shape
+            dx = abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + r
+            dy = abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r
+            d = (math.hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - r)
+            return abs(d) - width / 2 if width else d
+        best = 1e9
+        for (ax, ay), (bx, by) in zip(shape[3], shape[3][1:]):
+            vx, vy = bx - ax, by - ay
+            t = ((x - ax) * vx + (y - ay) * vy) / ((vx * vx + vy * vy) or 1)
+            t = min(1, max(0, t))
+            best = min(best, math.hypot(x - ax - t * vx, y - ay - t * vy))
+        return best - shape[2] / 2
+
+    inks = [tuple(int(s[1][i:i + 2], 16) for i in (1, 3, 5)) for s in shapes]
+    lines = bytearray()
+    for py in range(high):
+        lines.append(0)
+        for px in range(wide):
+            x, y = (px + .5) * unit, (py + .5) * unit
+            red = green = blue = alpha = 0.0
+            for shape, ink in zip(shapes, inks):
+                a = min(1.0, max(0.0, .5 - distance(shape, x, y) / unit))
+                if a:
+                    red, green, blue = (a * c + (1 - a) * old for c, old
+                                        in zip(ink, (red, green, blue)))
+                    alpha = a + (1 - a) * alpha
+            lines += bytes(round(c / alpha) if alpha else 0
+                           for c in (red, green, blue))
+            lines.append(round(alpha * 255))
+
+    def chunk(name, data):
+        return (struct.pack(">I", len(data)) + name + data
+                + struct.pack(">I", zlib.crc32(name + data)))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(lines)))
+           + chunk(b"IEND", b""))
+    return tk.PhotoImage(master=root, data=base64.b64encode(png))
+
+
+def _arc(x, y, radius, start, end):
+    """Points on a circle, in degrees clockwise from three o'clock."""
+    return [(x + radius * math.cos(math.radians(a)),
+             y + radius * math.sin(math.radians(a)))
+            for a in (start + (end - start) * i / 10 for i in range(11))]
+
+
+# sidebar icons on a 24 x 24 grid: polylines, plus ("disc" | "ring" | "box", ...)
+ICONS = {
+    "home": [[(3.5, 11.5), (12, 4), (20.5, 11.5)],
+             [(6, 10), (6, 20), (18, 20), (18, 10)]],
+    "radio": [("disc", 12, 12, 2.2), _arc(12, 12, 5.8, 130, 230),
+              _arc(12, 12, 5.8, -50, 50), _arc(12, 12, 9.6, 130, 230),
+              _arc(12, 12, 9.6, -50, 50)],
+    "voice": [("box", 9, 3, 15, 14, 3), _arc(12, 11, 6.6, 0, 180),
+              [(12, 17.6), (12, 21)]],
+    "transcripts": [("box", 5, 3, 19, 21, 2), [(8.5, 8), (15.5, 8)],
+                    [(8.5, 12), (15.5, 12)], [(8.5, 16), (12.5, 16)]],
+    "dataset": [("box", 3.5, 4, 20.5, 20, 2), [(3.5, 9.5), (20.5, 9.5)],
+                [(3.5, 14.8), (20.5, 14.8)], [(9.5, 9.5), (9.5, 20)]],
+    "train": [[(5, 12), (12, 5.5), (19, 12), (12, 18.5), (5, 12), (19, 12)],
+              ("disc", 5, 12, 2.4), ("disc", 12, 5.5, 2.4),
+              ("disc", 19, 12, 2.4), ("disc", 12, 18.5, 2.4)],
+    "stations": [("disc", 12, 8, 1.9), [(12, 9), (8, 21)], [(12, 9), (16, 21)],
+                 [(9.4, 17), (14.6, 17)], _arc(12, 8, 5.4, 140, 220),
+                 _arc(12, 8, 5.4, -40, 40)],
+    "models": [[(12, 3.5), (20.5, 8), (12, 12.5), (3.5, 8), (12, 3.5)],
+               [(3.5, 12.3), (12, 16.8), (20.5, 12.3)],
+               [(3.5, 16.4), (12, 20.9), (20.5, 16.4)]],
+    "keys": [("ring", 7.5, 12, 4), [(11.5, 12), (21, 12), (21, 15.5)],
+             [(17, 12), (17, 15)]],
+    "log": [[(2.5, 12), (7, 12), (10, 4.5), (14, 19.5), (17, 12), (21.5, 12)]],
+    "about": [("ring", 12, 12, 9), [(12, 11), (12, 16.5)],
+              ("disc", 12, 7.6, 1.2)],
+    "light": [("ring", 12, 12, 4)] + [
+        [(12 + 7 * math.cos(a), 12 + 7 * math.sin(a)),
+         (12 + 9.6 * math.cos(a), 12 + 9.6 * math.sin(a))]
+        for a in (math.pi * n / 4 for n in range(8))],
+    "dark": [_arc(12, 12, 8.6, 20, 250) + _arc(16.5, 8, 7, 205, 55)
+             + _arc(12, 12, 8.6, 20, 21)],
+    "clock": [("ring", 12, 12, 8.8), [(12, 7), (12, 12), (15.5, 14)]],
+    "tick": [("ring", 12, 12, 8.8), [(8, 12.4), (11, 15.2), (16, 9.4)]],
+    "alert": [[(12, 3.8), (21.2, 20), (2.8, 20), (12, 3.8)],
+              [(12, 9.8), (12, 14.4)], ("disc", 12, 17, 1.1)],
+}
+
+
+def icon(root, name: str, size: int, colour: str, gap: int = 0):
+    """One of ICONS; `gap` leaves room before the text that follows."""
+    shapes = []
+    for part in ICONS[name]:
+        if isinstance(part, list):
+            shapes.append(("line", colour, 1.7, part))
+        elif part[0] == "disc":
+            shapes.append(("disc", colour) + part[1:])
+        else:
+            shapes.append((part[0], colour, 1.7) + part[1:])
+    return picture(root, size + gap, size, shapes)
+
+
+class Chart:
+    """A small bar chart that explains itself when the mouse is over a bar."""
+
+    def __init__(self, parent, look: Look, height: int):
+        import tkinter as tk
+        import tkinter.font as tkfont
+
+        self.look, self.paint, self.spots = look, None, []
+        self.canvas = tk.Canvas(parent, height=look.px(height), width=10,
+                                highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.font = tkfont.Font(root=look.root, font=look.font(-1))
+        self.canvas.bind("<Configure>", lambda e: self.redraw())
+        self.canvas.bind("<Motion>", self._hover)
+        self.canvas.bind("<Leave>", lambda e: self.canvas.delete("tip"))
+        look.paint(lambda: (self.canvas.configure(background=UI["bg"]),
+                            self.redraw()))
+
+    def show(self, paint) -> None:
+        self.paint = paint
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.canvas.delete("all")
+        self.spots = []
+        wide, high = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if self.paint and wide > 40:
+            self.paint(wide, high)
+
+    def text(self, x, y, text, anchor="w", colour="text", room=0):
+        """Text that is shortened when it does not fit into `room` pixels."""
+        text = str(text)
+        if room and self.font.measure(text) > room:
+            while text and self.font.measure(text + "\u2026") > room:
+                text = text[:-1]
+            text = text.rstrip() + "\u2026"
+        self.canvas.create_text(x, y, text=text, anchor=anchor, font=self.font,
+                                fill=UI[colour])
+
+    def bar(self, x0, y0, x1, y1, colour, tip, area=None):
+        self.canvas.create_rectangle(x0, y0, x1, y1, fill=colour, width=0)
+        self.spots.append((area or (x0, y0, x1, y1), tip))
+
+    def _hover(self, event) -> None:
+        self.canvas.delete("tip")
+        tip = next((t for (x0, y0, x1, y1), t in self.spots
+                    if x0 <= event.x <= x1 and y0 <= event.y <= y1), None)
+        if not tip:
+            return
+        pad, px = self.look.px(7), self.look.px
+        item = self.canvas.create_text(0, 0, text=tip, anchor="nw",
+                                       font=self.font, fill=UI["bg"],
+                                       tags="tip")
+        _, _, w, h = self.canvas.bbox(item)
+        x = min(event.x + px(12), self.canvas.winfo_width() - w - 2 * pad)
+        y = event.y - h - 2 * pad - px(4)
+        if y < 0:
+            y = min(event.y + px(16),
+                    self.canvas.winfo_height() - h - 2 * pad)
+        x, y = max(0, x), max(0, y)
+        self.canvas.coords(item, x + pad, y + pad)
+        box = self.canvas.create_rectangle(x, y, x + w + 2 * pad,
+                                           y + h + 2 * pad, fill=UI["text"],
+                                           width=0, tags="tip")
+        self.canvas.tag_lower(box, item)
+
+    def ranking(self, items: list, even: float = 0, fit=False) -> None:
+        """Horizontal bars. items: (name, value, value as text, tip).
+
+        `even` draws a reference line, `fit` makes the chart just high enough.
+        """
+        if fit:
+            self.canvas.configure(height=self.look.px(
+                27 * max(1, len(items)) + (20 if even else 0)))
+
+        def paint(wide, high):
+            px = self.look.px
+            if not items:
+                self.text(0, high / 2, "Nothing recorded yet", colour="muted")
+                return
+            top = max(max(i[1] for i in items), even) or 1
+            names = min(px(130), max(self.font.measure(i[0]) for i in items)
+                        + px(10))
+            values = max(self.font.measure(i[2]) for i in items) + px(8)
+            room = max(px(30), wide - names - values)
+            foot = px(18) if even else 0
+            step = min(px(27), (high - foot) / len(items))
+            thick = min(px(16), step * .62)
+            for n, (name, value, said, tip) in enumerate(items):
+                y = step * n + step / 2
+                self.text(names - px(8), y, name, "e", room=names - px(8))
+                end = names + max(2, room * value / top)
+                self.bar(names, y - thick / 2, end, y + thick / 2,
+                         UI["accent"], tip, (0, y - step / 2, wide,
+                                             y + step / 2))
+                self.text(end + px(6), y, said)
+            bottom = step * len(items)
+            self.canvas.create_line(names, 0, names, bottom, fill=UI["border"])
+            if even:
+                x = names + room * even / top
+                self.canvas.create_line(x, 0, x, bottom, fill=UI["muted"],
+                                        dash=(6, 4), width=1.5)
+                label = f"even share, {fmt_time(even)}"
+                half = self.font.measure(label) / 2
+                self.text(min(max(x, half), wide - half), bottom + px(9),
+                          label, "center", "muted")
+        self.show(paint)
+
+    def days(self, items: list) -> None:
+        """Columns over time. items: (day, seconds, tip)."""
+        def paint(wide, high):
+            px = self.look.px
+            top = max((i[1] for i in items), default=0)
+            if not top:
+                self.text(0, high / 2, "Nothing recorded in this period",
+                          colour="muted")
+                return
+            foot, head = px(20), px(18)
+            floor = high - foot
+            step = wide / len(items)
+            thick = min(px(22), step - 2)
+            best = max(range(len(items)), key=lambda n: items[n][1])
+            self.canvas.create_line(0, floor, wide, floor, fill=UI["border"])
+            for n, (day, value, tip) in enumerate(items):
+                x = step * n + step / 2
+                if value:
+                    tall = max(2, (floor - head) * value / top)
+                    self.bar(x - thick / 2, floor - tall, x + thick / 2, floor,
+                             UI["accent"], tip, (x - step / 2, 0, x + step / 2,
+                                                 high))
+                if n == best:
+                    said = fmt_time(value)
+                    half = self.font.measure(said) / 2
+                    self.text(min(max(x, half), wide - half),
+                              floor - tall - px(9), said, "center")
+            self.text(0, high - px(8), items[0][0], colour="muted")
+            self.text(wide, high - px(8), items[-1][0], "e", "muted")
+        self.show(paint)
+
+    def parts(self, items: list) -> None:
+        """One bar divided into states. items: (state, count)."""
+        def paint(wide, high):
+            px = self.look.px
+            total = sum(i[1] for i in items)
+            if not total:
+                self.text(0, high / 2, "Nothing recorded yet", colour="muted")
+                return
+            x, thick = 0.0, px(16)
+            shown = [i for i in items if i[1]]
+            free = wide - 2 * (len(shown) - 1)
+            for state, count in shown:
+                w = max(px(3), free * count / total)
+                self.bar(x, 0, min(wide, x + w), thick, UI[state],
+                         f"{STATES[state]}: {count:,} clips, "
+                         f"{count / total:.0%}")
+                x += w + 2
+            y = thick + px(20)
+            for state, count in items:
+                self.canvas.create_rectangle(0, y - px(5), px(10), y + px(5),
+                                             fill=UI[state], width=0)
+                self.text(px(18), y, STATES[state])
+                self.text(wide, y, f"{count:,}", "e")
+                y += px(21)
+        self.show(paint)
+
+
+class Look:
+    """Fonts, colours and sizes, the same on Windows, macOS and Linux."""
+
+    def __init__(self, root):
+        import tkinter.font as tkfont
+
+        self.root = root
+        self.scale = max(1.0, root.winfo_fpixels("1i") / 96)
+        have = {name.lower(): name for name in tkfont.families(root)}
+
+        def first(*names):
+            return next((have[n.lower()] for n in names if n.lower() in have),
+                        "TkDefaultFont")
+
+        self.family = first("Segoe UI", "SF Pro Text", "Helvetica Neue",
+                            "Inter", "Noto Sans", "Ubuntu", "Cantarell",
+                            "DejaVu Sans", "Arial")
+        self.mono = first("Cascadia Mono", "Consolas", "Menlo",
+                          "DejaVu Sans Mono", "Liberation Mono", "Courier New")
+        self.size = 13 if sys.platform == "darwin" else 10
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
+                     "TkHeadingFont", "TkCaptionFont", "TkTooltipFont"):
+            tkfont.nametofont(name, root).configure(family=self.family,
+                                                    size=self.size,
+                                                    weight="normal")
+        tkfont.nametofont("TkFixedFont", root).configure(family=self.mono,
+                                                         size=self.size - 1)
+        self.line = tkfont.nametofont("TkDefaultFont",
+                                      root).metrics("linespace")
+        self.painters = []
+        self.marks = 0
+        self.theme("dark")
+
+    def paint(self, painter) -> None:
+        """Run a function that sets colours, now and after every change."""
+        self.painters.append(painter)
+        painter()
+
+    def theme(self, name: str) -> None:
+        """Switch every colour in the open window."""
+        from tkinter import ttk
+
+        UI.update(THEMES[name])
+        self.name = name
+        self._styles(ttk.Style(self.root), self.line)
+        for painter in self.painters:
+            painter()
+        if sys.platform.startswith("win"):
+            try:                                  # match the title bar as well
+                import ctypes
+                self.root.update_idletasks()
+                on = ctypes.c_int(name == "dark")
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.windll.user32.GetParent(self.root.winfo_id()), 20,
+                    ctypes.byref(on), ctypes.sizeof(on))
+            except (AttributeError, OSError):
+                pass
+
+    def px(self, n: float) -> int:
+        return round(n * self.scale)
+
+    def font(self, bigger: int = 0, weight: str = "normal", mono=False):
+        return (self.mono if mono else self.family, self.size + bigger, weight)
+
+    def _styles(self, st, line: int) -> None:
+        c, px = UI, self.px
+        st.theme_use("clam")
+        self.root.configure(background=c["page"])
+        for option, colour in (
+                ("*Toplevel.background", "bg"), ("*Text.background", "bg"),
+                ("*Text.foreground", "text"),
+                ("*Text.insertBackground", "text"),
+                ("*Listbox.background", "bg"), ("*Listbox.foreground", "text"),
+                ("*Listbox.selectBackground", "accent"),
+                ("*Listbox.selectForeground", "on_accent"),
+                ("*Listbox.highlightBackground", "line"),
+                ("*TCombobox*Listbox.background", "bg"),
+                ("*TCombobox*Listbox.foreground", "text"),
+                ("*TCombobox*Listbox.selectBackground", "accent"),
+                ("*TCombobox*Listbox.selectForeground", "on_accent"),
+                ("*Menu.background", "bg"), ("*Menu.foreground", "text"),
+                ("*Menu.activeBackground", "accent"),
+                ("*Menu.activeForeground", "on_accent"),
+                ("*Menu.selectColor", "accent")):
+            self.root.option_add(option, c[colour])
+        self.root.option_add("*TCombobox*Listbox.font", "TkDefaultFont")
+        self.root.option_add("*Listbox.relief", "flat")
+        self.root.option_add("*Menu.relief", "flat")
+        st.configure(".", background=c["bg"], foreground=c["text"],
+                     bordercolor=c["border"], lightcolor=c["bg"],
+                     darkcolor=c["bg"], troughcolor=c["soft"],
+                     focuscolor=c["accent"], font="TkDefaultFont",
+                     selectbackground=c["accent"],
+                     selectforeground=c["on_accent"], insertcolor=c["text"])
+        st.map(".", foreground=[("disabled", c["faint"])])
+        st.configure("TSeparator", background=c["border"])
+        st.configure("Muted.TLabel", foreground=c["muted"])
+        st.configure("Head.TLabel", font=self.font(1, "bold"))
+        st.configure("Big.TLabel", font=self.font(16, "bold"))
+        st.configure("Ok.TLabel", foreground=c["ok"], font=self.font(1, "bold"))
+        st.configure("Good.TLabel", foreground=c["ok"])
+        st.configure("Warn.TLabel", foreground=c["warn"],
+                     font=self.font(1, "bold"))
+        st.configure("Page.TFrame", background=c["page"])
+        st.configure("Page.TLabel", background=c["page"],
+                     foreground=c["muted"])
+        st.configure("Title.TLabel", background=c["page"],
+                     font=self.font(7, "bold"))
+        st.configure("Side.TLabel", background=c["side"],
+                     foreground=c["accent_ink"])
+        st.configure("SideHead.TLabel", background=c["side"],
+                     foreground=c["muted"], font=self.font(-1, "bold"))
+        st.configure("SideBrand.TLabel", background=c["side"],
+                     font=self.font(4, "bold"))
+        st.configure("Card.TFrame", bordercolor=c["border"], borderwidth=1,
+                     relief="raised")
+        st.configure("TileValue.TLabel", font=self.font(6, "bold"))
+        st.configure("Hero.TLabel", font=self.font(18, "bold"))
+        st.configure("TLabelframe", bordercolor=c["border"], borderwidth=1,
+                     relief="solid")
+        st.configure("TLabelframe.Label", foreground=c["text"],
+                     font=self.font(0, "bold"))
+
+        def button(name, back, fore, over, edge, **more):
+            """One kind of button in all its states."""
+            st.configure(name, background=c[back], foreground=c[fore],
+                         bordercolor=c[edge], lightcolor=c[back],
+                         darkcolor=c[back], **more)
+            st.map(name,
+                   background=[("disabled", c["soft"]), ("active", c[over])],
+                   lightcolor=[("disabled", c["soft"]), ("active", c[over])],
+                   darkcolor=[("disabled", c["soft"]), ("active", c[over])],
+                   foreground=[("disabled", c["faint"])],
+                   bordercolor=[("disabled", c["border"]),
+                                ("focus", c["accent"]),
+                                ("active", c[edge])])
+
+        pad = (px(12), px(5))
+        button("TButton", "bg", "text", "hover", "line", padding=pad,
+               relief="raised", anchor="center", width=0)
+        button("TMenubutton", "bg", "text", "hover", "line", padding=pad,
+               relief="raised", arrowcolor=c["muted"], width=0)
+        strong = {"font": self.font(0, "bold"), "padding": (px(16), px(6))}
+        button("Accent.TButton", "accent", "on_accent", "accent_hover",
+               "accent", **strong)
+        button("Record.TButton", "record", "on_accent", "record_hover",
+               "record", **strong)
+        st.configure("Record.TButton", foreground="#ffffff")
+        button("Page.TButton", "bg", "muted", "hover", "border",
+               padding=(px(9), px(4)))
+        button("PageOn.TButton", "accent", "on_accent", "accent", "accent",
+               padding=(px(9), px(4)), font=self.font(0, "bold"))
+        button("Nav.TButton", "side", "text", "hover", "side", anchor="w",
+               padding=(px(10), px(6)), relief="flat", font=self.font())
+        button("NavOn.TButton", "accent_soft", "accent_ink", "accent_soft",
+               "accent_soft", anchor="w", padding=(px(10), px(6)),
+               relief="flat", font=self.font(0, "bold"))
+        button("Link.TButton", "bg", "accent_ink", "bg", "bg", borderwidth=0,
+               padding=(0, px(2)), anchor="w", relief="flat")
+        st.configure("Switch.Toolbutton", background=c["soft"],
+                     padding=(px(16), px(5)), bordercolor=c["border"],
+                     lightcolor=c["soft"], darkcolor=c["soft"],
+                     relief="flat", anchor="center")
+        st.map("Switch.Toolbutton",
+               background=[("selected", c["accent"]), ("active", c["hover"])],
+               foreground=[("selected", c["on_accent"])])
+        self.marks += 1                # element names can only be used once
+        for name in ("Checkbutton", "Radiobutton"):
+            self._indicator(st, name)
+            st.configure(f"T{name}", padding=(0, px(2)))
+            st.map(f"T{name}", background=[("active", c["bg"])],
+                   foreground=[("disabled", c["faint"])])
+        for name in ("TEntry", "TCombobox", "TSpinbox"):
+            st.configure(name, fieldbackground=c["bg"], bordercolor=c["line"],
+                         foreground=c["text"], padding=px(4),
+                         arrowcolor=c["muted"], background=c["bg"],
+                         arrowsize=px(13))
+            st.map(name, bordercolor=[("focus", c["accent"])],
+                   background=[("active", c["hover"])],
+                   fieldbackground=[("disabled", c["soft"]),
+                                    ("readonly", c["bg"])],
+                   selectbackground=[("readonly", c["bg"])],
+                   selectforeground=[("readonly", c["text"])],
+                   foreground=[("disabled", c["faint"])])
+        st.configure("Treeview", background=c["bg"], fieldbackground=c["bg"],
+                     foreground=c["text"], bordercolor=c["border"],
+                     rowheight=line + px(10))
+        st.map("Treeview", background=[("selected", c["select"])],
+               foreground=[("selected", c["text"])])
+        # a list that keeps its own headings in view and has no tree lines
+        st.configure("Treeview.Heading", background=c["soft"], relief="flat",
+                     foreground=c["muted"], padding=(px(4), px(6)),
+                     bordercolor=c["border"], lightcolor=c["soft"],
+                     darkcolor=c["soft"], font=self.font(-1, "bold"))
+        st.map("Treeview.Heading", background=[("active", c["hover"])])
+        for way in ("Vertical", "Horizontal"):
+            st.configure(f"{way}.TScrollbar", background=c["line"],
+                         troughcolor=c["bg"], bordercolor=c["bg"],
+                         lightcolor=c["line"], darkcolor=c["line"],
+                         arrowcolor=c["muted"], arrowsize=px(12), relief="flat",
+                         gripcount=0)
+            st.map(f"{way}.TScrollbar", background=[("active", c["faint"]),
+                                                    ("disabled", c["bg"])])
+        st.configure("Horizontal.TProgressbar", background=c["accent"],
+                     troughcolor=c["soft"], bordercolor=c["border"],
+                     lightcolor=c["accent"], darkcolor=c["accent"],
+                     thickness=px(10))
+
+    def _indicator(self, st, name: str) -> None:
+        """Draw a real tick; the theme's own mark is an X, which reads as no."""
+        c, size, gap = UI, self.px(16), self.px(7)
+
+        def draw(on, edge, mark):
+            if name == "Radiobutton":
+                shapes = [("disc", c["bg"], 12, 12, 11),
+                          ("ring", edge, 2, 12, 12, 10.3)]
+                shapes += [("disc", mark, 12, 12, 5.4)] * on
+            else:
+                shapes = [("box", edge if on else c["bg"], 0, 1, 1, 23, 23, 4),
+                          ("box", edge, 2, 1.8, 1.8, 22.2, 22.2, 4)]
+                shapes += [("line", mark, 3, [(6.3, 12.6), (10.4, 16.7),
+                                              (17.8, 8)])] * on
+            return picture(self.root, size + gap, size, shapes)
+
+        round_one = name == "Radiobutton"
+        off = draw(False, c["faint"], "")
+        on = draw(True, c["accent"], c["accent" if round_one else "on_accent"])
+        off_grey = draw(False, c["border"], "")
+        on_grey = draw(True, c["line"], c["line" if round_one else "bg"])
+        self.images = getattr(self, "images", []) + [off, on, off_grey, on_grey]
+        element = f"RaDUO{self.marks}.{name}"
+        st.element_create(element, "image", off,
+                          ("disabled", "selected", on_grey),
+                          ("disabled", off_grey), ("selected", on), sticky="w")
+        st.layout(f"T{name}", [(f"{name}.padding", {
+            "sticky": "nswe", "children": [
+                (element, {"side": "left", "sticky": ""}),
+                (f"{name}.focus", {"side": "left", "sticky": "w", "children": [
+                    (f"{name}.label", {"sticky": "nswe"})]})]})])
+
+
+def rule(parent, look: Look, **pack):
+    """A thin vertical line between two halves of a page."""
+    import tkinter as tk
+    line = tk.Frame(parent, width=look.px(1))
+    look.paint(lambda: line.configure(background=UI["border"]))
+    line.pack(side="left", fill="y", **pack)
+
+
+class ScrollArea:
+    """A frame that scrolls when the window is too small for it."""
+
+    def __init__(self, parent, look: Look, width: int = 0, back: str = "bg"):
+        import tkinter as tk
+        from tkinter import ttk
+
+        style = "Page.TFrame" if back == "page" else "TFrame"
+        self.outer = ttk.Frame(parent, style=style)
+        self.canvas = tk.Canvas(self.outer, highlightthickness=0,
+                                borderwidth=0)
+        look.paint(lambda: self.canvas.configure(background=UI[back]))
+        if width:
+            self.canvas.configure(width=look.px(width))
+        self.bar = ttk.Scrollbar(self.outer, orient="vertical",
+                                 command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self._moved)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = ttk.Frame(self.canvas, style=style)
+        self.window = self.canvas.create_window(0, 0, anchor="nw",
+                                                window=self.inner)
+        self.inner.bind("<Configure>", lambda e: self.canvas.configure(
+            scrollregion=(0, 0, e.width, e.height)))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
+            self.window, width=e.width))
+        self.shown = False
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.canvas.winfo_toplevel().bind(sequence, self._wheel, add="+")
+
+    def _moved(self, lo, hi):
+        needed = float(lo) > 0 or float(hi) < 1
+        if needed != self.shown:
+            self.shown = needed
+            if needed:
+                self.bar.pack(side="right", fill="y")
+            else:
+                self.bar.pack_forget()
+        self.bar.set(lo, hi)
+
+    def _wheel(self, event):
+        # only when the pointer is over this area, and not over a list in it
+        if not self.shown or not str(event.widget).startswith(str(self.inner)):
+            return
+        if event.widget.winfo_class() in ("Treeview", "Text", "Listbox"):
+            return
+        step = (-1 if getattr(event, "num", 0) == 4 or event.delta > 0 else 1)
+        self.canvas.yview_scroll(step * 2, "units")
+
+
+class Pages:
+    """The sidebar and the page it shows."""
+
+    def __init__(self, parent, look: Look):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.ttk, self.look, self.tk = ttk, look, tk
+        px = look.px
+        self.side = tk.Frame(parent, width=px(200))
+        self.side.pack(side="left", fill="y")
+        self.side.pack_propagate(False)
+        rule(parent, look)
+        self.area = ttk.Frame(parent, style="Page.TFrame",
+                              padding=(px(20), px(14), px(20), px(16)))
+        self.area.pack(side="left", fill="both", expand=True)
+        self.pages, self.buttons, self.names, self.on_show = {}, {}, {}, {}
+        self.icons, self.current = {}, ""
+        self.marker = tk.Frame(self.side, width=px(3))
+        look.paint(self._paint)
+
+    def _paint(self):
+        self.side.configure(background=UI["side"])
+        self.marker.configure(background=UI["accent"])
+        for key in self.pages:
+            self._draw_icon(key)
+
+    def _draw_icon(self, key):
+        size = self.look.px(18)
+        self.icons[key] = [icon(self.look.root, key, size, UI[colour],
+                                self.look.px(10))
+                           for colour in ("muted", "accent_ink")]
+        self.buttons[key].configure(
+            image=self.icons[key][key == self.current], compound="left")
+
+    def section(self, text: str) -> None:
+        self.ttk.Label(self.side, text=text.upper(),
+                       style="SideHead.TLabel").pack(
+            anchor="w", padx=self.look.px(18),
+            pady=(self.look.px(12), self.look.px(2)))
+
+    def add(self, key: str, name: str, title: str = "", subtitle: str = "",
+            on_show=None, parent=None, card=True):
+        """(page body, frame for buttons to the right of the title).
+
+        With card=False the body is the bare page, for pages that consist of
+        several cards.
+        """
+        ttk, px = self.ttk, self.look.px
+        button = ttk.Button(parent or self.side, text=name, style="Nav.TButton",
+                            command=lambda: self.select(key))
+        button.pack(fill="x", padx=px(8), pady=1)
+        page = ttk.Frame(self.area, style="Page.TFrame")
+        head = ttk.Frame(page, style="Page.TFrame")
+        head.pack(fill="x", pady=(0, px(12)))
+        actions = ttk.Frame(head, style="Page.TFrame")
+        actions.pack(side="right")
+        ttk.Label(head, text=title or name, style="Title.TLabel").pack(
+            anchor="w")
+        if subtitle:
+            ttk.Label(head, text=subtitle, style="Page.TLabel").pack(anchor="w")
+        body = ttk.Frame(page, style="Card.TFrame" if card else "Page.TFrame",
+                         padding=(px(16), px(14)) if card else 0)
+        body.pack(fill="both", expand=True)
+        self.pages[key], self.buttons[key] = page, button
+        self.names[key], self.on_show[key] = name, on_show
+        self._draw_icon(key)
+        return body, actions
+
+    def select(self, key: str) -> None:
+        if key == self.current:
+            return
+        old, self.current = self.current, key
+        if old:
+            self.pages[old].pack_forget()
+            self.buttons[old].configure(style="Nav.TButton",
+                                        image=self.icons[old][0])
+        self.pages[key].pack(fill="both", expand=True)
+        self.buttons[key].configure(style="NavOn.TButton",
+                                    image=self.icons[key][1])
+        self.marker.place(in_=self.buttons[key], x=0, y=0, relheight=1)
+        self.marker.lift()
+        if self.on_show[key]:
+            self.on_show[key]()
+
+    def badge(self, key: str, count: int) -> None:
+        self.buttons[key].configure(
+            text=self.names[key] + (f"  ({count:,})" if count else ""))
+
+
+AUTO_LANGUAGE = "detect it"
+PAGE_SIZE = 100             # clips per page on Transcripts
+MANY_STATIONS = 60          # warn above this many streams at once
+
+# Whisper models offered as a starting point: name -> (id, what to expect)
+STT_BASES = {
+    "Whisper tiny (quick try-out)": (
+        "openai/whisper-tiny", "Smallest and quickest, also without a graphics "
+        "card. Makes the most mistakes."),
+    "Whisper small (good start)": (
+        "openai/whisper-small", "A good balance for one graphics card. "
+        "Cantonese counts as Chinese in this size."),
+    "Whisper medium": (
+        "openai/whisper-medium", "More accurate, slower, and needs a graphics "
+        "card with plenty of memory."),
+    "Whisper large v3 turbo (best)": (
+        "openai/whisper-large-v3-turbo", "The most accurate choice here and "
+        "the only one that knows Cantonese. Needs a strong graphics card."),
+}
+
+
+# what the Dataset page can be grouped by
+DATASET_GROUPS = {"Language": "station_language", "Region": "region",
+                  "Country": "country", "Type": "category",
+                  "Station": "station_name"}
+
+
+def group_name(value) -> str:
+    """"english" is stored in lower case but reads better as "English"."""
+    text = str(value or "unknown")
+    return text[:1].upper() + text[1:]
+
+
+def station_words(station: dict) -> str:
+    """Everything about a station that the search boxes look at."""
+    return " ".join(str(station.get(key, "")) for key in (
+        "id", "name", "language", "country", "region", "category",
+        "city")).lower()
+
+
+def models_disagree(row: dict) -> bool:
+    agreement = _finite(row.get("model_agreement"))
+    return agreement is not None and agreement < AGREEMENT_REVIEW
+
+
+# the "Show" list on the Transcripts page
+TRANSCRIPT_VIEWS = {
+    "All clips": lambda r: True,
+    "Needs checking": lambda r: bool(needs_check(r)),
+    "Cut off": lambda r: r.get("transcript_issue") == "cut_off",
+    "No speech or no audio": lambda r: (r.get("status") == "ok"
+                                        and not r.get("text")),
+    "Models disagree": models_disagree,
+    "Failed or waiting": lambda r: r.get("status") != "ok",
+    "Approved": lambda r: bool(r.get("reviewed")),
+    "My own recordings": is_own_voice,
+}
+
+
+def transcript_line(row: dict) -> str:
+    """The transcript on one line, or why there is none."""
+    text = re.sub(r"\s+", " ", str(row.get("text") or "")).strip()
+    if row.get("status") == "pending":
+        return "(waiting to be transcribed)"
+    if row.get("status") != "ok":
+        return f"(failed: {str(row.get('error') or '')[:80]})"
+    if text:
+        return text[:200]
+    return ("(no usable audio)" if row.get("transcript_issue") == "no_audio"
+            else "(no speech)")
+
+
+class MoreModelsDialog:
+    """Which models to ask, and about how many clips."""
+
+    def __init__(self, parent, look: Look, models: list, chosen: int = 0):
+        import tkinter as tk
+        from tkinter import messagebox, ttk
+
+        self.result = None
+        self.top = top = tk.Toplevel(parent)
+        top.title("Ask more models")
+        top.transient(parent)
+        top.resizable(False, False)
+        frame = ttk.Frame(top, padding=look.px(18))
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Which models should hear your clips?",
+                  style="Head.TLabel").pack(anchor="w")
+        ttk.Label(frame, style="Muted.TLabel", wraplength=look.px(440),
+                  justify="left",
+                  text="Each clip keeps every answer. The one most models agree "
+                       "on becomes the transcript, except where you already "
+                       "corrected or approved it.").pack(
+            anchor="w", pady=(look.px(2), look.px(10)))
+        ticks = []
+        for profile, ready in models:
+            var = tk.BooleanVar(value=False)
+            ttk.Checkbutton(
+                frame, variable=var, state="normal" if ready else "disabled",
+                text=profile["label"] + ("" if ready else "  (needs a key)")
+            ).pack(anchor="w", pady=1)
+            ticks.append((profile, var))
+        row = ttk.Frame(frame)
+        if chosen:
+            ttk.Label(frame, text=f"{chosen:,} selected clips").pack(
+                anchor="w", pady=(look.px(12), 0))
+        else:
+            row.pack(anchor="w", pady=(look.px(12), 0))
+        everything = tk.BooleanVar(value=bool(chosen))
+        count = tk.StringVar(value="50")
+        ttk.Radiobutton(row, text="Try", variable=everything,
+                        value=False).pack(side="left")
+        ttk.Spinbox(row, from_=1, to=100000, width=6, textvariable=count,
+                    increment=10).pack(side="left", padx=look.px(6))
+        ttk.Label(row, text="clips first").pack(side="left")
+        ttk.Radiobutton(row, text="All clips", variable=everything,
+                        value=True).pack(side="left", padx=look.px(18))
+
+        def choose():
+            chosen = [p for p, var in ticks if var.get()]
+            try:
+                sample = 0 if everything.get() else max(1, int(count.get()))
+            except ValueError:
+                sample = 50
+            if not chosen:
+                messagebox.showinfo("No model ticked", "Tick at least one "
+                                    "model.", parent=top)
+                return
+            self.result = {"models": chosen, "sample": sample}
+            top.destroy()
+
+        end = ttk.Frame(frame)
+        end.pack(fill="x", pady=(look.px(16), 0))
+        ttk.Button(end, text="Continue", command=choose,
+                   style="Accent.TButton").pack(side="right")
+        ttk.Button(end, text="Cancel", command=top.destroy).pack(
+            side="right", padx=look.px(6))
+        top.bind("<Escape>", lambda e: top.destroy())
+        top.grab_set()
+        parent.wait_window(top)
+
+
+class CompareDialog:
+    """Every model's answer for one clip, side by side."""
+
+    def __init__(self, parent, look: Look, row: dict):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.result = None
+        self.top = top = tk.Toplevel(parent)
+        top.title("Compare models")
+        top.transient(parent)
+        top.geometry(f"{look.px(820)}x{look.px(560)}")
+        area = ScrollArea(top, look)
+        area.outer.pack(fill="both", expand=True, padx=look.px(16),
+                        pady=(look.px(14), 0))
+        frame = area.inner
+        agreement = _finite(row.get("model_agreement"))
+        ttk.Label(frame, style="Head.TLabel",
+                  text=f"{len(row['transcripts'])} models heard this clip"
+                  + (f" and agree {agreement:.0%}" if agreement is not None
+                     else "")).pack(anchor="w", pady=(0, look.px(8)))
+
+        def use(entry):
+            self.result = entry
+            top.destroy()
+
+        for entry in row["transcripts"]:
+            used = (not row.get("edited") and not entry.get("error")
+                    and same_model(entry, {"endpoint": row.get("stt_endpoint"),
+                                           "model": row.get("asr_model")}))
+            card = ttk.Frame(frame, style="Card.TFrame", padding=look.px(12))
+            card.pack(fill="x", pady=(0, look.px(10)))
+            head = ttk.Frame(card)
+            head.pack(fill="x")
+            ttk.Label(head, text=entry.get("gateway") or entry.get("model"),
+                      style="Head.TLabel").pack(side="left")
+            facts = [entry.get("model"), pretty_lang(entry.get("lang")),
+                     TRANSCRIPT_ISSUES.get(entry.get("transcript_issue")),
+                     "in use" if used else ""]
+            ttk.Label(head, text="   ".join(str(f) for f in facts if f),
+                      style="Muted.TLabel").pack(side="left", padx=look.px(10))
+            text = entry.get("text") or ""
+            if text and not used:
+                ttk.Button(head, text="Use this one",
+                           command=lambda e=entry: use(e)).pack(side="right")
+            box = tk.Text(card, wrap="word", relief="flat",
+                          height=min(9, 1 + len(text) // 95),
+                          background=UI["bg"], font=look.font(1))
+            box.insert("1.0", text or f"({entry.get('error') or 'no speech'})")
+            box.configure(state="disabled")
+            box.pack(fill="x", pady=(look.px(6), 0))
+        ttk.Button(top, text="Close", command=top.destroy).pack(
+            side="right", padx=look.px(16), pady=look.px(12))
+        top.bind("<Escape>", lambda e: top.destroy())
+        top.grab_set()
+        parent.wait_window(top)
+
+
 class RadioDatasetApp:
     """The whole thing in one window."""
 
@@ -7598,542 +10380,1476 @@ class RadioDatasetApp:
         self.close_when_idle = False  # a window close waits for queue draining
         self.log_lines = deque(maxlen=4000)
         self.transcript_rows = {}     # tree iid -> row
-        self.picked = set()           # station ids ticked in the Collect tab
+        self.picked = set()           # station ids ticked on the Radio page
         self.known_picker_ids = set() # distinguish new rows from unchecked rows
+        self.also_vars = {}           # profile id -> ticked under "Also ask"
+        self.mic = None               # the take being recorded
+        self.jobs = {}                # "train" / "serve" -> running process
+        self.train_plan = ([], {})
+        self.any_clips = False
         self.busy = False
         # Tk is not thread-safe and root.after() cannot be called from a
         # worker thread. Background work posts callables here instead, and
         # _tick (which runs on the main thread) executes them.
         self.ui_queue: "queue.Queue" = queue.Queue()
 
+        sharp_on_windows()
         self.root = tk.Tk()
-        self.root.title("Radio ASR Dataset Builder")
-        self.root.geometry("1280x820")
-        self.root.minsize(1060, 660)
+        self.root.title(f"{APP_SHORT_NAME} - {APP_NAME}")
+        self.look = Look(self.root)
+        self.settings_path = self.models_path.parent / "settings.json"
         try:
-            ttk.Style().theme_use("vista")
+            self.settings = dict(json.loads(
+                self.settings_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            self.settings = {}
+        if self.settings.get("theme") in THEMES:
+            self.look.theme(self.settings["theme"])
+        px = self.look.px
+        wide = min(px(1320), int(self.root.winfo_screenwidth() * 0.96))
+        high = min(px(860), int(self.root.winfo_screenheight() * 0.88))
+        self.root.geometry(f"{wide}x{high}")
+        self.root.minsize(min(px(1130), wide), min(px(620), high))
+        self.icon = None
+        try:
+            self.icon = tk.PhotoImage(
+                file=str(resource_path("assets/raduo.png")))
+            self.root.iconphoto(True, self.icon)
         except tk.TclError:
             pass
 
-        self._build_header()
-        self.root.geometry("1280x880")
-        self.nb = ttk.Notebook(self.root)
-        self.nb.pack(fill="both", expand=True, padx=8, pady=(0, 4))
-        self._build_sources_tab()
-        self._build_models_tab()
-        self._build_collect_tab()
-        self._build_keys_tab()
-        self._build_transcripts_tab()
-        self._build_dataset_tab()
-        self._build_log_tab()
-        self._build_about_tab()
-        self._build_footer()
+        # one dot per state a clip can be in
+        self.dots = {}
+
+        def dots():
+            for state in STATES:
+                dot = picture(self.root, px(18), px(12),
+                              [("disc", UI[state], 10, 12, 9)])
+                if state in self.dots:        # repaint it where it is in use
+                    self.root.tk.call(self.dots[state], "copy", dot,
+                                      "-compositingrule", "set")
+                else:
+                    self.dots[state] = dot
+        self.look.paint(dots)
+        self.nb = Pages(self.root, self.look)
+        self._build_brand()
+        self._build_home_page()
+        self.nb.section("Record")
+        self._build_radio_page()
+        self._build_voice_page()
+        self.nb.section("Dataset")
+        self._build_transcripts_page()
+        self._build_dataset_page()
+        self._build_train_page()
+        self.nb.section("Set up")
+        self._build_sources_page()
+        self._build_models_page()
+        self._build_keys_page()
+        self._build_side_foot()
+        for n, key in enumerate(list(self.nb.pages)[:9], 1):
+            self.root.bind(f"<Control-Key-{n}>",
+                           lambda e, k=key: self.nb.select(k))
+        self.root.bind("<Control-s>", self._shortcut(self.save_transcript))
+        self.root.bind("<Control-Return>",
+                       self._shortcut(self.approve_transcript))
+        self.root.bind("<F5>", self._shortcut(self.play_selected))
 
         add_log_sink(self.log_lines.append)
         log(APP_CREDIT)
         log("for learning and dataset research only - streams are public or "
-            "from third-party APIs, not owned or hosted here - see the About tab")
+            "from third-party APIs, not owned or hosted here - see About")
         log(f"ready | stations: {self.config_path} | models: {self.models_path} "
             f"| output: {self.outdir}")
         self.refresh_sources()
-        initial_profile = profile_by_ref(self.profiles, self._initial_profile_id)
+        initial_profile = (
+            profile_by_ref(self.profiles, self._initial_profile_id)
+            or next((p for p in self.profiles if self._ready(p)), None))
         if initial_profile:
             self.profile_var.set(initial_profile["label"])
         self.refresh_profiles()
         self._update_target_hint()
         self._update_clip_hint()
         self.refresh_dataset()
+        self.reload_transcripts()
+        self.nb.select("home")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.after(self.POLL_MS, self._tick)
+        self._tick_id = self.root.after(self.POLL_MS, self._tick)
 
-    # -- construction --------------------------------------------------
-    def _build_header(self):
-        ttk, tk = self.ttk, self.tk
-        bar = ttk.Frame(self.root, padding=(10, 8))
-        bar.pack(fill="x")
-        ttk.Label(bar, text="Radio ASR Dataset Builder",
-                  font=("Segoe UI", 13, "bold")).pack(side="left")
-        ttk.Label(bar, text=f"  by {APP_AUTHOR}  -  {APP_WEBSITE}",
-                  foreground="#777").pack(side="left")
-        self.header_status = tk.StringVar(value="idle")
-        ttk.Label(bar, textvariable=self.header_status,
-                  foreground="#0a6").pack(side="right")
+    # -- small building blocks -----------------------------------------
+    def _shortcut(self, action):
+        """A key that only works on the Transcripts page."""
+        def run(_event):
+            if self.nb.current == "transcripts":
+                action()
+                return "break"
+            return None
+        return run
 
-    def _build_footer(self):
-        ttk = self.ttk
-        foot = ttk.Frame(self.root, padding=(10, 4))
-        foot.pack(fill="x", side="bottom")
-        ttk.Separator(self.root, orient="horizontal").pack(
-            fill="x", side="bottom")
-        ttk.Label(
-            foot, foreground="#777", wraplength=1240, justify="left",
-            text="For learning and dataset research only, not for resale. "
-                 "Use at your own risk. Streams are publicly available or come "
-                 "from third-party APIs - this project does not own or host "
-                 "them. Respect copyright and local law, and do not place "
-                 "unreasonable load on any provider. See the About tab."
-        ).pack(anchor="w")
+    def _buttons(self, parent, *items, side="left"):
+        """Buttons in a row: (text, command) or (text, command, style)."""
+        made = []
+        for text, command, *style in items:
+            button = self.ttk.Button(parent, text=text, command=command,
+                                     style=style[0] if style else "TButton")
+            button.pack(side=side, padx=(0, self.look.px(6))
+                        if side == "left" else (self.look.px(6), 0))
+            made.append(button)
+        return made
 
-    def _build_sources_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  Sources  ")
+    def _menu(self, parent, text, items):
+        """A button that opens a menu; None draws a line between entries."""
+        button = self.ttk.Menubutton(parent, text=text)
+        menu = self.tk.Menu(button, tearoff=False)
+        for item in items:
+            if item is None:
+                menu.add_separator()
+            else:
+                menu.add_command(label=item[0], command=item[1])
+        button.configure(menu=menu)
+        return button
 
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        for text, cmd in (("Test all", self.test_all),
-                          ("Test untested", self.test_untested),
-                          ("Retest failed", self.test_failed),
-                          ("Test selected", self.test_selected),
-                          ("Clear results", self.clear_test_results),
-                          ("Add station", self.add_station),
-                          ("Edit", self.edit_station),
-                          ("Enable / disable", self.toggle_station),
-                          ("Remove", self.remove_station),
-                          ("Find stations...", self.discover_stations),
-                          ("Reload from file", self.reload_sources),
-                          ("Save to file", self.save_sources)):
-            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=3)
+    def _note(self, parent, text="", variable=None, style="Muted.TLabel"):
+        """Text that wraps to the width it is given."""
+        label = self.ttk.Label(parent, style=style, justify="left")
+        label.configure(**({"textvariable": variable} if variable is not None
+                           else {"text": text}))
+        label.bind("<Configure>", lambda e: label.configure(
+            wraplength=max(120, e.width - 4)))
+        return label
 
-        self.sources_summary = tk.StringVar()
-        ttk.Label(tab, textvariable=self.sources_summary,
-                  foreground="#444").pack(anchor="w", pady=(0, 4))
+    def _help(self, parent, text, title="How this works"):
+        """Longer explanations stay out of the way until asked for."""
+        box = self.ttk.Frame(parent)
+        body = self._note(box, text)
 
-        testbar = ttk.Frame(tab)
-        testbar.pack(fill="x", pady=(0, 4))
-        self.test_progress = ttk.Progressbar(testbar, mode="determinate",
-                                             length=260)
-        self.test_progress.pack(side="left")
-        self.test_status = tk.StringVar(value="not tested yet - press "
-                                              "'Test all' to check every stream")
-        ttk.Label(testbar, textvariable=self.test_status,
-                  foreground="#444").pack(side="left", padx=10)
-        ttk.Label(tab, text="Tip: click the 'On' cell to enable or disable a "
-                            "station, or double-click a row to edit it.",
-                  foreground="#666").pack(anchor="w", pady=(0, 4))
+        def toggle():
+            if body.winfo_manager():
+                body.pack_forget()
+                button.configure(text=f"\u25b8 {title}")
+            else:
+                body.pack(fill="x", pady=(0, self.look.px(4)))
+                button.configure(text=f"\u25be {title}")
 
-        cols = ("on", "id", "name", "language", "country", "region",
-                "category", "test", "url")
-        widths = (44, 190, 200, 90, 110, 120, 80, 190, 380)
-        wrap = ttk.Frame(tab)
+        button = self.ttk.Button(box, text=f"\u25b8 {title}", command=toggle,
+                                 style="Link.TButton")
+        button.pack(anchor="w")
+        return box
+
+    def _table(self, parent, columns, height=None, first=None, **options):
+        """A list with a scroll bar. columns: (id, heading, width[, anchor]).
+
+        The column with width 0 takes the space that is left. `first` is
+        (heading, width) of an extra first column that can show a picture.
+        """
+        px = self.look.px
+        wrap = self.ttk.Frame(parent)
         wrap.pack(fill="both", expand=True)
-        self.src_tree = ttk.Treeview(wrap, columns=cols, show="headings",
-                                     selectmode="extended")
-        heads = ("On", "Station ID", "Name", "Language", "Country", "Region",
-                 "Category", "Last test", "Stream URL")
-        for c, h, w in zip(cols, heads, widths):
-            self.src_tree.heading(c, text=h,
-                                  command=lambda cc=c: self._sort_sources(cc))
-            self.src_tree.column(c, width=w,
-                                 anchor="center" if c == "on" else "w")
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.src_tree.yview)
-        self.src_tree.configure(yscrollcommand=vs.set)
-        self.src_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        self.src_tree.bind("<Button-1>", self._on_source_click)
-        self.src_tree.bind("<Double-1>", self._on_source_double)
-        self.src_tree.tag_configure("off", foreground="#999")
-        self.src_tree.tag_configure("bad", background="#ffe0e0")
-        self.src_tree.tag_configure("good", background="#e6f8e6")
-        self.src_tree.tag_configure("busy", background="#fff6d6")
+        tree = self.ttk.Treeview(wrap, columns=[c[0] for c in columns],
+                                 show="tree headings" if first else "headings",
+                                 **options)
+        if first:
+            tree.heading("#0", text=first[0], anchor="w")
+            tree.column("#0", width=px(first[1]), minwidth=px(40),
+                        stretch=False)
+        if height:
+            tree.configure(height=height)
+        for name, heading, width, *anchor in columns:
+            where = anchor[0] if anchor else "w"
+            tree.heading(name, text=heading, anchor=where)
+            tree.column(name, width=px(width or 170), minwidth=px(40),
+                        anchor=where, stretch=not width)
+        wrap.rowconfigure(0, weight=1)
+        wrap.columnconfigure(0, weight=1)
+        tree.grid(row=0, column=0, sticky="nsew")
+        for way, view, place in (
+                ("vertical", tree.yview, {"row": 0, "column": 1,
+                                          "sticky": "ns"}),
+                ("horizontal", tree.xview, {"row": 1, "column": 0,
+                                            "sticky": "ew"})):
+            bar = self.ttk.Scrollbar(wrap, orient=way, command=view)
 
-    def _build_collect_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  Collect  ")
+            def moved(lo, hi, bar=bar, place=place):
+                """Show the bar only when there is something to scroll."""
+                if float(lo) > 0 or float(hi) < 1:
+                    bar.grid(**place)
+                else:
+                    bar.grid_remove()
+                bar.set(lo, hi)
 
-        opts = ttk.LabelFrame(tab, text="Run settings", padding=10)
-        opts.pack(fill="x")
+            tree.configure(**{"yscrollcommand" if way == "vertical"
+                              else "xscrollcommand": moved})
+        self._tags(tree, bad="row_bad", good="row_good", off="-faint")
+        return tree
 
-        ttk.Label(opts, text="Collect").grid(row=0, column=0, sticky="e")
-        dur = ttk.Frame(opts)
-        dur.grid(row=0, column=1, columnspan=3, sticky="w", padx=(6, 0))
-        self.hours_var = tk.StringVar(value="10")
+    def _tags(self, tree, **colours):
+        """Colour rows by tag: a background, or with "-" the text."""
+        def paint():
+            for tag, name in colours.items():
+                what = "foreground" if name[0] == "-" else "background"
+                tree.tag_configure(tag, **{what: UI[name.lstrip("-")]})
+        self.look.paint(paint)
+
+    def _tiles(self, parent, items) -> dict:
+        """Cards with a caption and a big number: {key: variable}."""
+        px, out = self.look.px, {}
+        row = self.ttk.Frame(parent, style="Page.TFrame")
+        row.pack(fill="x")
+        for n, (key, caption) in enumerate(items):
+            tile = self._card(row)
+            tile.grid(row=0, column=n, sticky="nsew",
+                      padx=(0 if n == 0 else px(10), 0))
+            row.columnconfigure(n, weight=1, uniform="tiles")
+            out[key] = self.tk.StringVar(value="-")
+            self.ttk.Label(tile, text=caption, style="Muted.TLabel").pack(
+                anchor="w")
+            self.ttk.Label(tile, textvariable=out[key],
+                           style="TileValue.TLabel").pack(anchor="w",
+                                                          pady=(px(2), 0))
+        return out
+
+    def _card(self, parent, title=""):
+        px = self.look.px
+        card = self.ttk.Frame(parent, style="Card.TFrame",
+                              padding=(px(14), px(11)))
+        if title:
+            self.ttk.Label(card, text=title, style="Head.TLabel").pack(
+                anchor="w", pady=(0, px(6)))
+        return card
+
+    # -- sidebar -------------------------------------------------------
+    def _build_brand(self):
+        px = self.look.px
+        brand = self.tk.Frame(self.nb.side)
+        self.look.paint(lambda: brand.configure(background=UI["side"]))
+        brand.pack(fill="x", padx=px(14), pady=(px(14), px(8)))
+        if self.icon:
+            # the icon file is 256 px; show it at about 30
+            self.logo = self.icon.subsample(max(1, round(256 / px(30))))
+            self.ttk.Label(brand, image=self.logo, style="Side.TLabel").pack(
+                side="left", padx=(0, px(8)))
+        self.ttk.Label(brand, text=APP_SHORT_NAME,
+                       style="SideBrand.TLabel").pack(side="left")
+
+    def _build_side_foot(self):
+        px, side = self.look.px, self.nb.side
+        foot = self.tk.Frame(side)
+        self.look.paint(lambda: foot.configure(background=UI["side"]))
+        foot.pack(side="bottom", fill="x", pady=(0, px(10)))
+        self._build_log_page(foot)
+        self._build_about_page(foot)
+        switch = self.ttk.Button(foot, style="Nav.TButton",
+                                 command=self.switch_theme)
+        switch.pack(fill="x", padx=px(8), pady=1)
+
+        def paint():
+            other = "light" if self.look.name == "dark" else "dark"
+            self.theme_icon = icon(self.root, other, px(18), UI["muted"],
+                                   px(10))
+            switch.configure(image=self.theme_icon, compound="left",
+                             text=f"{other.capitalize()} colours")
+
+        self.look.paint(paint)
+        self.header_status = self.tk.StringVar(value="Ready")
+        self.ttk.Label(foot, textvariable=self.header_status,
+                       style="Side.TLabel", wraplength=px(168)).pack(
+            anchor="w", padx=px(18), pady=(px(8), 0))
+
+    def switch_theme(self):
+        self.look.theme("light" if self.look.name == "dark" else "dark")
+        self.settings["theme"] = self.look.name
+        try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(json.dumps(self.settings, indent=2),
+                                          encoding="utf-8")
+        except OSError as exc:
+            log(f"could not remember the colours: {exc}")
+
+    # -- home ----------------------------------------------------------
+    def _build_home_page(self):
+        ttk = self.ttk
+        page, actions = self.nb.add(
+            "home", "Home", "Overview",
+            "Record speech, get it transcribed, build a dataset and train "
+            "your own model.", on_show=self.refresh_home, card=False)
+        self._buttons(actions, ("Record radio", lambda: self.nb.select("radio"),
+                                "Accent.TButton"),
+                      ("Record my voice", lambda: self.nb.select("voice")),
+                      side="right")
+        area = ScrollArea(page, self.look, back="page")
+        area.outer.pack(fill="both", expand=True)
+        self.setup_card = self._card(area.inner, "Set-up")
+        self.setup_rows = ttk.Frame(self.setup_card)
+        self.setup_rows.pack(fill="x")
+        self.home_notes = {key: self.tk.StringVar()
+                           for key in ("audio", "audio_note")}
+        self.home_start = ttk.Frame(area.inner, style="Page.TFrame")
+        self.home_board = ttk.Frame(area.inner, style="Page.TFrame")
+        self._build_home_start(self.home_start)
+        self._build_home_board(self.home_board)
+
+    def _build_home_start(self, grid):
+        """What a newcomer sees: the ways to begin."""
+        px, go = self.look.px, self.nb.select
+        cards = (
+            ("radio", "Record radio",
+             "Pick stations, set how much audio you want and press Start.",
+             "Choose stations", lambda: go("radio")),
+            ("voice", "Record my own voice",
+             "Speak into your microphone and get the transcript right away.",
+             "Open recorder", lambda: go("voice")),
+            ("dataset", "Import audio files",
+             "Transcribe recordings, podcasts or videos you already have.",
+             "Choose files", lambda: (go("voice"), self.import_audio())),
+            ("models", "Add a model",
+             "Use ElevenLabs, Deepgram, OpenRouter and others, or several "
+             "for the same clip.", "Open models", lambda: go("models")),
+            ("transcripts", "Check transcripts",
+             "Listen, correct and approve. Doubtful clips are marked.",
+             "Open transcripts", lambda: go("transcripts")),
+            ("train", "Train a model",
+             "Teach a model your speech, or give it your voice.",
+             "Set up training", lambda: go("train")),
+        )
+        for n, (picture_name, title, text, label, command) in enumerate(cards):
+            card = self._card(grid)
+            card.grid(row=n // 3, column=n % 3, sticky="nsew",
+                      padx=(0 if n % 3 == 0 else px(12), 0), pady=(0, px(12)))
+            grid.columnconfigure(n % 3, weight=1, uniform="cards")
+            self._icon_label(card, picture_name, 26).pack(anchor="w")
+            self.ttk.Label(card, text=title, style="Head.TLabel").pack(
+                anchor="w", pady=(px(8), px(2)))
+            self._note(card, text).pack(fill="x")
+            self.ttk.Button(card, text=label, command=command,
+                            style="Accent.TButton" if n < 2 else "TButton"
+                            ).pack(anchor="w", side="bottom",
+                                   pady=(px(12), 0))
+
+    def _build_home_board(self, board):
+        """What there is so far, and what needs attention."""
+        ttk, px = self.ttk, self.look.px
+        for column in range(12):
+            board.columnconfigure(column, weight=1, uniform="board")
+
+        def place(card, row, column, span):
+            card.grid(row=row, column=column, columnspan=span, sticky="nsew",
+                      padx=(px(12) if column else 0, 0), pady=(0, px(12)))
+            return card
+
+        hero = place(self._card(board), 0, 0, 7)
+        words = ttk.Frame(hero)
+        words.pack(side="left", fill="y", padx=(0, px(22)))
+        ttk.Label(words, text="Recorded audio", style="Muted.TLabel").pack(
+            anchor="w")
+        ttk.Label(words, textvariable=self.home_notes["audio"],
+                  style="Hero.TLabel").pack(anchor="w", pady=(px(4), px(4)))
+        ttk.Label(words, textvariable=self.home_notes["audio_note"],
+                  style="Muted.TLabel", justify="left").pack(anchor="w")
+        plot = ttk.Frame(hero)
+        plot.pack(side="left", fill="both", expand=True)
+        ttk.Label(plot, text="Last 14 days", style="Muted.TLabel").pack(
+            anchor="w")
+        self.days_chart = Chart(plot, self.look, 112)
+
+        four = place(ttk.Frame(board, style="Page.TFrame"), 0, 7, 5)
+        self.home_tiles = {}
+        for n, (key, caption, sign, ink, page) in enumerate((
+                ("check", "Need checking", "alert", "warn", "check"),
+                ("approved", "Approved", "tick", "ok", "transcripts"),
+                ("clips", "Clips", "dataset", "muted", "dataset"),
+                ("stations", "Stations switched on", "radio", "muted",
+                 "stations"))):
+            tile = self._card(four)
+            tile.grid(row=n // 2, column=n % 2, sticky="nsew",
+                      padx=(px(12) if n % 2 else 0, 0),
+                      pady=(px(12) if n > 1 else 0, 0))
+            four.columnconfigure(n % 2, weight=1, uniform="four")
+            four.rowconfigure(n // 2, weight=1, uniform="four")
+            self._icon_label(tile, sign, 20, ink).pack(side="right",
+                                                       anchor="n")
+            ttk.Label(tile, text=caption, style="Muted.TLabel").pack(
+                anchor="w")
+            self.home_tiles[key] = self.tk.StringVar(value="0")
+            ttk.Label(tile, textvariable=self.home_tiles[key],
+                      style="TileValue.TLabel").pack(anchor="w",
+                                                     pady=(px(2), 0))
+            go = (self._open_check_list if page == "check"
+                  else lambda p=page: self.nb.select(p))
+            for part in (tile, *tile.winfo_children()):
+                part.bind("<Button-1>", lambda e, go=go: go())
+                part.configure(cursor="hand2")
+
+        state = place(self._card(board, "Clips by status"), 1, 0, 5)
+        self.state_chart = Chart(state, self.look, 164)
+        spoken = place(self._card(board, "Usable audio by language"), 1, 5, 7)
+        self.language_chart = Chart(spoken, self.look, 164)
+
+        todo = place(self._card(board), 2, 0, 12)
+        head = ttk.Frame(todo)
+        head.pack(fill="x", pady=(0, px(8)))
+        self.todo_title = self.tk.StringVar()
+        ttk.Label(head, textvariable=self.todo_title,
+                  style="Head.TLabel").pack(side="left")
+        self._buttons(head, ("Show all", self._open_check_list,
+                             "Link.TButton"), side="right")
+        self.todo_tree = self._table(todo, (
+            ("station", "Station", 170), ("lang", "Heard", 144),
+            ("dur", "Length", 60, "center"), ("text", "Transcript", 0)),
+            height=8, first=("Status", 170))
+        self.todo_tree.bind("<Double-1>", self._open_clip_from)
+
+    def _icon_label(self, parent, name, size, ink="accent_ink"):
+        """An icon that follows the theme."""
+        label = self.ttk.Label(parent)
+
+        def paint():
+            label.image = icon(self.root, name, self.look.px(size), UI[ink])
+            label.configure(image=label.image)
+        self.look.paint(paint)
+        return label
+
+    def _ready(self, profile) -> bool:
+        return bool(profile) and profile_ready(self.base_args, profile)
+
+    def refresh_home(self):
+        ttk, px = self.ttk, self.look.px
+        for child in self.setup_rows.winfo_children():
+            child.destroy()
+        found = find_ffmpeg(self.base_args.ffmpeg)
+        if found:
+            self.base_args.ffmpeg = found
+        active = self._active_profile()
+        ready = [p for p in self.profiles if self._ready(p)]
+        on = sum(1 for s in self.stations if s.get("enabled", True))
+        lines = [
+            (bool(found), "FFmpeg is installed" if found else
+             "FFmpeg is missing. RaDUO needs this free tool to record and "
+             "convert audio.", None if found else
+             ("Install FFmpeg", self.install_ffmpeg)),
+            (self._ready(active),
+             f"Transcribing with {active['label']}" if self._ready(active) else
+             f"{active['label']} has no API key yet, but {ready[0]['label']} is "
+             "ready" if ready and active else
+             "No speech-to-text model is ready. Add an API key from any "
+             "provider to start.",
+             ("Change", lambda: self.nb.select("models"))
+             if self._ready(active) or ready else
+             ("Add an API key", self.add_key_to_profile)),
+            (on > 0, f"{on:,} radio stations are switched on",
+             ("Manage", lambda: self.nb.select("stations"))),
+        ]
+        for n, (good, text, button) in enumerate(lines):
+            ttk.Label(self.setup_rows, text="\u2713" if good else "!",
+                      style="Ok.TLabel" if good else "Warn.TLabel",
+                      width=2).grid(row=n, column=0, sticky="w")
+            ttk.Label(self.setup_rows, text=text).grid(row=n, column=1,
+                                                       sticky="w", pady=px(3))
+            if button:
+                ttk.Button(self.setup_rows, text=button[0], command=button[1],
+                           style="Link.TButton" if good else "Accent.TButton"
+                           ).grid(row=n, column=2, sticky="e", padx=(px(12), 0))
+        self.setup_rows.columnconfigure(1, weight=1)
+        # a newcomer sees how to begin; later only what is wrong is shown
+        space = {"fill": "x", "pady": (0, px(12))}
+        for part in (self.setup_card, self.home_start, self.home_board):
+            part.pack_forget()
+        if not self.any_clips or not all(good for good, _, _ in lines):
+            self.setup_card.pack(**space)
+        (self.home_board if self.any_clips else self.home_start).pack(fill="x")
+
+    def _show_board(self, rows: list) -> None:
+        """Fill the numbers, charts and list of the Home page."""
+        states = {state: 0 for state in STATES}
+        for row in rows:
+            states[clip_state(row)] += 1
+        total = sum(float(r.get("duration_sec") or 0) for r in rows)
+        usable = sum(float(r.get("duration_sec") or 0) for r in rows
+                     if r.get("keep") and r.get("text"))
+        self.home_notes["audio"].set(fmt_time(total))
+        self.home_notes["audio_note"].set(
+            f"{fmt_time(usable)} usable for training\n"
+            f"{len(rows):,} clips from "
+            f"{len({r.get('station_id') for r in rows}):,} sources")
+        for key, value in (
+                ("check", states["check"]), ("approved", states["approved"]),
+                ("clips", len(rows)),
+                ("stations", sum(1 for s in self.stations
+                                 if s.get("enabled", True)))):
+            self.home_tiles[key].set(f"{value:,}")
+        self.state_chart.parts(list(states.items()))
+        self.language_chart.ranking(self._shares(rows, "station_language", 6))
+
+        today = datetime.now(timezone.utc).date()
+        days = {}
+        for row in rows:
+            day = str(row.get("recorded_at_utc") or "")[:10]
+            length, count = days.get(day, (0.0, 0))
+            days[day] = (length + float(row.get("duration_sec") or 0),
+                         count + 1)
+        columns = []
+        for back in range(13, -1, -1):
+            day = today - timedelta(days=back)
+            length, count = days.get(day.isoformat(), (0.0, 0))
+            name = f"{day.day} {day:%b}"
+            columns.append((name, length, f"{name}: {fmt_time(length)}, "
+                                          f"{count:,} clips"))
+        self.days_chart.days(columns)
+
+        doubtful = [r for r in rows if clip_state(r) in ("check", "failed")]
+        self.todo_title.set("Clips to check" if doubtful else "Latest clips")
+        self.todo_tree.delete(*self.todo_tree.get_children())
+        for row in list(reversed(doubtful or rows))[:8]:
+            text, picture_, values, _ = self._transcript_view(row)
+            self.todo_tree.insert("", "end", iid=row["id"], text=text,
+                                  image=picture_, values=(
+                values["station"], values["lang"], values["dur"],
+                values["text"]))
+
+    @staticmethod
+    def _shares(rows: list, key: str, most: int) -> list:
+        """Bars for Chart.ranking: usable audio per group, largest first."""
+        groups = sorted((g for g in _agg(rows, key) if g["usable_hours"] > 0),
+                        key=lambda g: -g["usable_hours"])
+        total = sum(g["usable_hours"] for g in groups) or 1
+        # folding a single group into "others" would only hide its name
+        cut = most if len(groups) <= most else most - 1
+        bars = [(group_name(g[key]), g["usable_hours"] * 3600, g["segments"])
+                for g in groups[:cut]]
+        rest = groups[cut:]
+        if rest:
+            bars.append((f"{len(rest)} others",
+                         sum(g["usable_hours"] for g in rest) * 3600,
+                         sum(g["segments"] for g in rest)))
+        return [(name, sec, fmt_time(sec),
+                 f"{name}: {fmt_time(sec)}, {sec / 36 / total:.0f}% of the "
+                 f"usable audio, {count:,} clips") for name, sec, count in bars]
+
+    def _open_check_list(self):
+        self.tr_filter.set("")
+        self.tr_language.set("All languages")
+        self.tr_view.set("Needs checking")
+        self.nb.select("transcripts")
+        self.reload_transcripts()
+
+    def _open_clip_from(self, event):
+        """Open the double-clicked clip of another list on Transcripts."""
+        chosen = event.widget.selection()
+        if not chosen:
+            return
+        self.tr_filter.set("")
+        self.tr_language.set("All languages")
+        self.tr_view.set("All clips")
+        self.nb.select("transcripts")
+        self.reload_transcripts(show=chosen[0])
+
+    def install_ffmpeg(self):
+        """Offer the system's own installer; never download anything silently."""
+        import webbrowser
+        from tkinter import messagebox
+        if not (sys.platform.startswith("win") and shutil.which("winget")):
+            hint = ("brew install ffmpeg" if sys.platform == "darwin" else
+                    "sudo apt install ffmpeg" if sys.platform != "win32" else "")
+            if messagebox.askokcancel(
+                    "Install FFmpeg",
+                    (f"Run this in a terminal, then restart {APP_SHORT_NAME}:"
+                     f"\n\n    {hint}\n\n" if hint else
+                     "Download FFmpeg and put ffmpeg.exe next to this "
+                     "program.\n\n") + "Open the FFmpeg download page?",
+                    parent=self.root):
+                webbrowser.open("https://ffmpeg.org/download.html")
+            return
+        if self.busy or not messagebox.askyesno(
+                "Install FFmpeg",
+                "Windows can install FFmpeg for you with its package manager "
+                "(winget, package Gyan.FFmpeg).\n\nDownload and install it now?",
+                parent=self.root):
+            return
+        self._set_busy(True, "Installing FFmpeg...")
+
+        def work():
+            try:
+                done = subprocess.run(
+                    ["winget", "install", "--id", "Gyan.FFmpeg", "-e",
+                     "--accept-source-agreements",
+                     "--accept-package-agreements"],
+                    capture_output=True, text=True, errors="replace",
+                    timeout=1200, **HIDDEN)
+                log("winget: " + " ".join(done.stdout.split())[-300:])
+            except (OSError, subprocess.SubprocessError) as exc:
+                log(f"winget failed: {exc}")
+
+            def finish():
+                self._set_busy(False)
+                self.refresh_home()
+                if not find_ffmpeg(self.base_args.ffmpeg):
+                    messagebox.showwarning(
+                        "FFmpeg was not found",
+                        "The installation did not finish. See the Activity log, "
+                        "or download FFmpeg from ffmpeg.org and put ffmpeg.exe "
+                        "next to this program.", parent=self.root)
+            self.post(finish)
+
+        self._thread(work)
+
+    # -- radio ---------------------------------------------------------
+    def _build_radio_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "radio", "Radio", "Record radio",
+            "Every clip is saved first and transcribed while recording goes on.",
+            card=False)
+        self.stop_btn, self.start_btn = self._buttons(
+            actions, ("Stop", self.stop_collection),
+            ("Start recording", self.start_collection, "Record.TButton"),
+            side="right")
+        self.stop_btn.configure(state="disabled")
+
+        bar = ttk.Frame(page, style="Page.TFrame")
+        bar.pack(fill="x", pady=(0, px(12)))
+        self.radio_view = tk.StringVar(value="setup")
+        for value, text in (("setup", "Set up"), ("live", "Live")):
+            ttk.Radiobutton(bar, text=text, value=value,
+                            variable=self.radio_view,
+                            style="Switch.Toolbutton",
+                            command=self._show_radio_view).pack(side="left")
+        self.progress = ttk.Progressbar(bar, mode="determinate",
+                                        length=px(240))
+        self.progress.pack(side="left", padx=px(16))
+        self.run_status = tk.StringVar(value="not running")
+        ttk.Label(bar, textvariable=self.run_status,
+                  style="Page.TLabel").pack(side="left")
+
+        self.radio_setup = ttk.Frame(page, style="Page.TFrame")
+        self.radio_live = ttk.Frame(page, style="Page.TFrame")
+        self._build_radio_setup(self.radio_setup)
+        self._build_radio_live(self.radio_live)
+        self._show_radio_view()
+
+    def _show_radio_view(self):
+        show, hide = self.radio_setup, self.radio_live
+        if self.radio_view.get() == "live":
+            show, hide = hide, show
+        hide.pack_forget()
+        show.pack(fill="both", expand=True)
+
+    def _build_radio_setup(self, parent):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        card = self._card(parent)
+        card.pack(side="left", fill="y")
+        area = ScrollArea(card, self.look, width=366)
+        area.outer.pack(fill="both", expand=True)
+        left = ttk.Frame(area.inner)
+        left.pack(fill="both", expand=True, padx=(0, px(6)))
+
+        ttk.Label(left, text="How much audio", style="Head.TLabel").pack(
+            anchor="w")
+        dur = ttk.Frame(left)
+        dur.pack(anchor="w", pady=(px(4), 0))
+        self.hours_var = tk.StringVar(value="1")
         self.minutes_var = tk.StringVar(value="0")
         ttk.Spinbox(dur, from_=0, to=999, width=5, textvariable=self.hours_var,
                     command=self._update_target_hint).pack(side="left")
-        ttk.Label(dur, text="hours").pack(side="left", padx=(3, 10))
+        ttk.Label(dur, text="hours").pack(side="left", padx=(px(4), px(10)))
         ttk.Spinbox(dur, from_=0, to=59, width=4, textvariable=self.minutes_var,
                     increment=5,
                     command=self._update_target_hint).pack(side="left")
-        ttk.Label(dur, text="minutes of audio").pack(side="left", padx=(3, 12))
+        ttk.Label(dur, text="minutes").pack(side="left", padx=(px(4), 0))
         self.unlimited = tk.BooleanVar(value=False)
-        ttk.Checkbutton(dur, text="until I press Stop", variable=self.unlimited,
-                        command=self._update_target_hint).pack(side="left")
+        ttk.Checkbutton(left, text="Keep going until I press Stop",
+                        variable=self.unlimited,
+                        command=self._update_target_hint).pack(
+            anchor="w", pady=(px(4), 0))
         for var in (self.hours_var, self.minutes_var):
             var.trace_add("write", lambda *a: self._update_target_hint())
         self.target_hint = tk.StringVar()
-        ttk.Label(opts, textvariable=self.target_hint,
-                  foreground="#666").grid(row=1, column=1, columnspan=5,
-                                          sticky="w", pady=(2, 0))
+        self._note(left, variable=self.target_hint).pack(fill="x")
 
-        ttk.Label(opts, text="Clip length").grid(row=2, column=0, sticky="e",
-                                                 pady=(8, 0))
+        ttk.Label(left, text="Clip length", style="Head.TLabel").pack(
+            anchor="w", pady=(px(14), px(2)))
         self.clip_mode = tk.StringVar(value="auto")
-        ttk.Radiobutton(
-            opts, variable=self.clip_mode, value="auto",
-            text="weighted mix - 40% around 20s, 35% around 30s, "
-                 "25% spread up to 3 min",
-            command=self._update_clip_hint).grid(row=2, column=1, columnspan=4,
-                                                 sticky="w", pady=(8, 0))
-        rnd = ttk.Frame(opts)
-        rnd.grid(row=3, column=1, columnspan=4, sticky="w")
-        ttk.Radiobutton(rnd, text="random between", variable=self.clip_mode,
+        for value, text in (("auto", "Mixed: mostly 20 to 40 s, some up to "
+                                     "3 min"),
+                            ("training", "Short: 8 to 22 s, best for training "
+                                         "a model")):
+            ttk.Radiobutton(left, variable=self.clip_mode, value=value,
+                            text=text, command=self._update_clip_hint).pack(
+                anchor="w", pady=1)
+        rnd = ttk.Frame(left)
+        rnd.pack(anchor="w")
+        ttk.Radiobutton(rnd, text="Between", variable=self.clip_mode,
                         value="random",
                         command=self._update_clip_hint).pack(side="left")
         self.min_sec = tk.StringVar(value="20")
         self.max_sec = tk.StringVar(value="180")
-        ttk.Spinbox(rnd, from_=5, to=600, width=5, increment=5,
+        ttk.Spinbox(rnd, from_=5, to=600, width=4, increment=5,
                     textvariable=self.min_sec,
-                    command=self._update_clip_hint).pack(side="left", padx=(8, 4))
+                    command=self._update_clip_hint).pack(side="left",
+                                                         padx=px(6))
         ttk.Label(rnd, text="and").pack(side="left")
-        ttk.Spinbox(rnd, from_=5, to=600, width=5, increment=5,
+        ttk.Spinbox(rnd, from_=5, to=600, width=4, increment=5,
                     textvariable=self.max_sec,
-                    command=self._update_clip_hint).pack(side="left", padx=(4, 4))
+                    command=self._update_clip_hint).pack(side="left",
+                                                         padx=px(6))
         ttk.Label(rnd, text="seconds").pack(side="left")
         for var in (self.min_sec, self.max_sec):
             var.trace_add("write", lambda *a: self._update_clip_hint())
         self.clip_hint = tk.StringVar()
-        ttk.Label(opts, textvariable=self.clip_hint,
-                  foreground="#666").grid(row=4, column=1, columnspan=5,
-                                          sticky="w")
+        self._note(left, variable=self.clip_hint).pack(fill="x")
 
-        ttk.Label(opts, text="Transcribe with").grid(row=5, column=0, sticky="e",
-                                                     pady=(10, 0))
-        stt = ttk.Frame(opts)
-        stt.grid(row=5, column=1, columnspan=4, sticky="w", pady=(10, 0))
+        ttk.Label(left, text="Transcribe with", style="Head.TLabel").pack(
+            anchor="w", pady=(px(14), px(4)))
         self.profile_var = tk.StringVar()
-        self.profile_combo = ttk.Combobox(stt, textvariable=self.profile_var,
-                                          width=34, state="readonly")
-        self.profile_combo.pack(side="left")
+        self.profile_combo = ttk.Combobox(left, textvariable=self.profile_var,
+                                          state="readonly")
+        self.profile_combo.pack(fill="x")
         self.profile_combo.bind("<<ComboboxSelected>>",
-                                lambda e: self._update_profile_hint())
-        ttk.Button(stt, text="Manage models...",
-                   command=lambda: self.nb.select(self.models_tab)).pack(
-            side="left", padx=8)
-        ttk.Button(stt, text="Test this model",
-                   command=self.test_active_profile).pack(side="left")
+                                lambda e: self.refresh_profiles())
         self.profile_hint = tk.StringVar()
-        ttk.Label(opts, textvariable=self.profile_hint,
-                  foreground="#666").grid(row=6, column=1, columnspan=5,
-                                          sticky="w")
+        self._note(left, variable=self.profile_hint).pack(fill="x")
+        row = ttk.Frame(left)
+        row.pack(fill="x", pady=(px(4), 0))
+        self._buttons(row, ("Test this model", self.test_active_profile),
+                      ("Manage models", lambda: self.nb.select("models")))
 
+        ttk.Label(left, text="Ask more models about the same clip",
+                  style="Head.TLabel").pack(anchor="w", pady=(px(14), px(4)))
+        self.also_button = ttk.Menubutton(left, text="None")
+        self.also_button.pack(anchor="w")
+        self.also_menu = tk.Menu(self.also_button, tearoff=False)
+        self.also_button.configure(menu=self.also_menu)
+        self._note(left, "RaDUO keeps every answer, picks the one most models "
+                         "agree on and marks clips where they disagree. Each "
+                         "extra model costs one more request per clip.").pack(
+            fill="x", pady=(px(2), 0))
+
+        more = ttk.Frame(left)
+
+        def toggle():
+            shown = bool(more.winfo_manager())
+            if shown:
+                more.pack_forget()
+            else:
+                more.pack(fill="x")
+            button.configure(text="\u25b8 More options" if shown
+                             else "\u25be More options")
+
+        button = ttk.Button(left, text="\u25b8 More options", command=toggle,
+                            style="Link.TButton")
+        button.pack(anchor="w", pady=(px(12), px(2)))
+        self.recover_var = tk.BooleanVar(value=True)
         self.preflight_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="Check every stream before starting",
-                        variable=self.preflight_var).grid(row=7, column=1,
-                                                          columnspan=2,
-                                                          sticky="w", pady=(8, 0))
         self.drop_empty_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Delete clips with no speech",
-                        variable=self.drop_empty_var).grid(row=7, column=3,
-                                                           columnspan=2,
-                                                           sticky="w", pady=(8, 0))
+        self.resume_var = tk.BooleanVar(value=False)
+        for var, text in (
+                (self.recover_var, "Repair empty and cut-off transcripts"),
+                (self.preflight_var, "Check every stream before starting"),
+                (self.drop_empty_var, "Delete clips without speech"),
+                (self.resume_var, "Count audio I already have towards the "
+                                  "target")):
+            ttk.Checkbutton(more, text=text, variable=var).pack(anchor="w",
+                                                                pady=1)
+        stamp = ttk.Frame(more)
+        stamp.pack(anchor="w", pady=(px(4), 0))
+        ttk.Label(stamp, text="Word timings").pack(side="left")
         self.word_timestamps_var = tk.StringVar(
             value=str(getattr(self.base_args, "word_timestamps", "auto")))
-        ttk.Label(opts, text="Word timestamps").grid(row=8, column=0, sticky="e",
-                                                       pady=(8, 0))
-        ttk.Combobox(opts, textvariable=self.word_timestamps_var, width=12,
-                     state="readonly", values=WORD_TIMESTAMP_MODES).grid(
-                         row=8, column=1, sticky="w", padx=(6, 0), pady=(8, 0))
-        ttk.Label(
-            opts, foreground="#666",
-            text="auto = request OpenAI-compatible word timings and safely "
-                 "downgrade if unsupported; openai = require them; off = no request"
-        ).grid(row=8, column=2, columnspan=3, sticky="w", pady=(8, 0))
-        self.resume_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="Count audio already collected towards the "
-                                   "target",
-                        variable=self.resume_var).grid(row=9, column=1,
-                                                       columnspan=4, sticky="w")
+        ttk.Combobox(stamp, textvariable=self.word_timestamps_var, width=10,
+                     state="readonly", values=WORD_TIMESTAMP_MODES).pack(
+            side="left", padx=px(8))
+        self._note(more, "auto asks for them and carries on without if the "
+                         "model cannot; openai insists; off never asks.").pack(
+            fill="x")
 
-        # ---- station picker: tick what you want, no typing ----
-        pick = ttk.LabelFrame(tab, text="Stations to record", padding=8)
-        pick.pack(fill="both", expand=True, pady=(8, 0))
+        self._build_station_picker(parent)
 
-        pbar = ttk.Frame(pick)
-        pbar.pack(fill="x", pady=(0, 4))
-        ttk.Button(pbar, text="Select all",
-                   command=lambda: self._pick_set_all(True)).pack(side="left")
-        ttk.Button(pbar, text="Select none",
-                   command=lambda: self._pick_set_all(False)).pack(side="left",
-                                                                  padx=4)
-        ttk.Button(pbar, text="Invert", command=self._pick_invert).pack(
-            side="left", padx=4)
+    def _build_station_picker(self, parent):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        pick = self._card(parent)
+        pick.pack(side="left", fill="both", expand=True, padx=(px(12), 0))
+        head = ttk.Frame(pick)
+        head.pack(fill="x")
+        ttk.Label(head, text="Stations", style="Head.TLabel").pack(side="left")
         self.pick_summary = tk.StringVar(value="0 selected")
-        ttk.Label(pbar, textvariable=self.pick_summary,
-                  font=("Segoe UI", 9, "bold")).pack(side="right")
+        ttk.Label(head, textvariable=self.pick_summary,
+                  style="Muted.TLabel").pack(side="left", padx=px(10))
 
-        # One-click metadata selection: choose Language, Country, Region, or
-        # Type/category and either isolate, add, or remove all exact matches.
-        gbar = ttk.Frame(pick)
-        gbar.pack(fill="x", pady=(0, 6))
-        ttk.Label(gbar, text="Quick select by:").pack(side="left")
+        find = ttk.Frame(pick)
+        find.pack(fill="x", pady=(px(6), px(6)))
+        ttk.Label(find, text="Search").pack(side="left")
+        self.pick_filter = tk.StringVar()
+        self.pick_filter.trace_add("write", lambda *a: self.refresh_picker())
+        # packed first, so that the search box gives way in a small window
+        self._buttons(find, ("Untick all shown",
+                             lambda: self._pick_set_all(False)),
+                      ("Tick all shown", lambda: self._pick_set_all(True)),
+                      side="right")
+        ttk.Entry(find, textvariable=self.pick_filter, width=10).pack(
+            side="left", fill="x", expand=True, padx=px(8))
+
+        groups = ttk.Frame(pick)
+        groups.pack(fill="x", pady=(0, px(8)))
         self.group_by = tk.StringVar(value="Language")
-        gcombo = ttk.Combobox(
-            gbar, textvariable=self.group_by, width=17, state="readonly",
-            values=list(PICK_GROUP_FIELDS))
-        gcombo.pack(side="left", padx=4)
+        gcombo = ttk.Combobox(groups, textvariable=self.group_by, width=9,
+                              state="readonly", values=list(PICK_GROUP_FIELDS))
+        gcombo.pack(side="left")
         gcombo.bind("<<ComboboxSelected>>",
                     lambda e: self._refresh_group_values())
         self.group_value = tk.StringVar()
-        self.group_combo = ttk.Combobox(gbar, textvariable=self.group_value,
-                                        width=24, state="readonly")
-        self.group_combo.pack(side="left", padx=4)
-        ttk.Button(gbar, text="Select only matching",
-                   command=lambda: self._pick_group("only")).pack(side="left")
-        ttk.Button(gbar, text="Add matching",
-                   command=lambda: self._pick_group("add")).pack(side="left",
-                                                                  padx=4)
-        ttk.Button(gbar, text="Remove matching",
-                   command=lambda: self._pick_group("remove")).pack(side="left")
+        self.group_combo = ttk.Combobox(groups, textvariable=self.group_value,
+                                        width=8, state="readonly")
+        self._buttons(groups, ("Remove", lambda: self._pick_group("remove")),
+                      ("Add", lambda: self._pick_group("add")),
+                      ("Only these", lambda: self._pick_group("only")),
+                      side="right")
+        self.group_combo.pack(side="left", fill="x", expand=True, padx=px(8))
 
-        cols = ("pick", "id", "name", "language", "country", "category",
-                "test")
-        heads = ("Use", "Station ID", "Name", "Language", "Country",
-                 "Type / category", "Last test")
-        widths = (46, 200, 210, 100, 120, 90, 190)
-        wrap = ttk.Frame(pick)
-        wrap.pack(fill="both", expand=True)
-        self.pick_tree = ttk.Treeview(wrap, columns=cols, show="headings",
-                                      selectmode="extended")
-        for c, h, w in zip(cols, heads, widths):
-            self.pick_tree.heading(c, text=h)
-            self.pick_tree.column(c, width=w,
-                                  anchor="center" if c == "pick" else "w")
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.pick_tree.yview)
-        self.pick_tree.configure(yscrollcommand=vs.set)
-        self.pick_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
+        self.pick_tree = self._table(pick, (
+            ("pick", "", 34, "center"), ("name", "Name", 0),
+            ("language", "Language", 88), ("country", "Country", 100),
+            ("category", "Type", 70), ("test", "Last test", 106)),
+            selectmode="extended")
         self.pick_tree.bind("<Button-1>", self._on_pick_click)
         self.pick_tree.bind("<space>", lambda e: self._toggle_pick_selection())
-        self.pick_tree.tag_configure("unpicked", foreground="#999")
-        self.pick_tree.tag_configure("bad", background="#ffe0e0")
-        ttk.Label(
-            pick,
-            text="Choose a Language, Country, Region, or Type/category above "
-                 "and press 'Select only matching' for a focused run. Use "
-                 "'Add matching' to combine groups. You can still click 'Use' "
-                 "or select rows and press Space. Disabled Sources never record.",
-            foreground="#666", wraplength=1180).pack(anchor="w", pady=(4, 0))
+        self._tags(self.pick_tree, unpicked="-muted")
+        self._note(pick, "Click a box to tick a station, or select rows and "
+                         "press Space.").pack(fill="x", pady=(px(4), 0))
 
-        run = ttk.Frame(tab)
-        run.pack(fill="x", pady=8)
-        self.start_btn = ttk.Button(run, text="Start recording",
-                                    command=self.start_collection)
-        self.start_btn.pack(side="left")
-        self.stop_btn = ttk.Button(run, text="Stop", command=self.stop_collection,
-                                   state="disabled")
-        self.stop_btn.pack(side="left", padx=6)
-        self.progress = ttk.Progressbar(run, mode="determinate", length=320)
-        self.progress.pack(side="left", padx=16)
-        self.run_status = tk.StringVar(value="not running")
-        ttk.Label(run, textvariable=self.run_status).pack(side="left")
+    def _build_radio_live(self, parent):
+        px = self.look.px
+        self.stat_vars = self._tiles(parent, (
+            ("audio", "Recorded"), ("labelled", "Transcribed"),
+            ("clips", "Clips"), ("queue", "Waiting"), ("empty", "No speech"),
+            ("failed", "Failed"), ("eta", "Time left")))
+        self.stat_vars["rate"] = self.tk.StringVar()
+        self.stat_vars["disk"] = self.tk.StringVar()
+        listing = self._card(parent)
+        listing.pack(fill="both", expand=True, pady=(px(12), 0))
+        small = self.ttk.Frame(listing)
+        small.pack(fill="x", pady=(0, px(10)))
+        for text, key in (("Speed", "rate"), ("On disk", "disk")):
+            self.ttk.Label(small, text=text, style="Muted.TLabel").pack(
+                side="left")
+            self.ttk.Label(small, textvariable=self.stat_vars[key]).pack(
+                side="left", padx=(px(5), px(18)))
+        self._buttons(small, ("Watch the transcripts",
+                              lambda: self.nb.select("transcripts")),
+                      side="right")
+        self.live_tree = self._table(listing, (
+            ("station", "Station", 230), ("language", "Language", 95),
+            ("cc", "", 44, "center"), ("phase", "Doing", 120),
+            ("now", "Progress", 0), ("clips", "Clips", 60, "center"),
+            ("labelled", "Transcribed", 90, "center"),
+            ("last", "Last heard", 110)))
+        self._tags(self.live_tree, rec="row_info", warn="row_busy")
 
-        stats = ttk.LabelFrame(tab, text="Progress", padding=8)
-        stats.pack(fill="x")
-        self.stat_vars = {}
-        labels = [("audio", "Audio collected"), ("labelled", "Labelled"),
-                  ("clips", "Clips"), ("rate", "Speed"), ("eta", "ETA"),
-                  ("queue", "Waiting for ASR"), ("empty", "No speech"),
-                  ("failed", "Failed"), ("disk", "On disk")]
-        for i, (key, text) in enumerate(labels):
-            ttk.Label(stats, text=text + ":").grid(row=i // 5, column=(i % 5) * 2,
-                                                   sticky="e", padx=(10, 4))
-            var = tk.StringVar(value="-")
-            self.stat_vars[key] = var
-            ttk.Label(stats, textvariable=var, font=("Consolas", 9, "bold")).grid(
-                row=i // 5, column=(i % 5) * 2 + 1, sticky="w")
+    # -- own voice -----------------------------------------------------
+    def _build_voice_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "voice", "My voice", "Record my voice",
+            "Speak, stop, read the transcript. Clips join the same dataset as "
+            "the radio recordings.", on_show=self._voice_shown, card=False)
+        self._buttons(actions, ("Import audio files...", self.import_audio),
+                      side="right")
 
-        live = ttk.LabelFrame(tab, text="What each station is doing right now",
-                              padding=6)
-        live.pack(fill="both", expand=True, pady=(8, 0))
-        cols = ("station", "language", "cc", "phase", "now", "clips",
-                "labelled", "last")
-        heads = ("Station", "Language", "CC", "Doing", "Progress", "Clips",
-                 "Labelled", "Last detected")
-        widths = (230, 100, 40, 120, 190, 60, 80, 120)
-        self.live_tree = ttk.Treeview(live, columns=cols, show="headings")
-        for c, h, w in zip(cols, heads, widths):
-            self.live_tree.heading(c, text=h)
-            self.live_tree.column(c, width=w,
-                                  anchor="w" if c in ("station", "now") else "center")
-        vs = ttk.Scrollbar(live, orient="vertical", command=self.live_tree.yview)
-        self.live_tree.configure(yscrollcommand=vs.set)
-        self.live_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        self.live_tree.tag_configure("rec", background="#eaf4ff")
-        self.live_tree.tag_configure("warn", background="#fff3e0")
+        form = self._card(page)
+        form.pack(fill="x")
+        self.voice_name = tk.StringVar(value="My voice")
+        self.voice_lang = tk.StringVar(value=AUTO_LANGUAGE)
+        self.voice_mic = tk.StringVar()
+        self.mics = []
+        fields = ttk.Frame(form)
+        fields.pack(fill="x")
+        for n, text in enumerate(("Who is speaking", "Language", "Microphone")):
+            ttk.Label(fields, text=text, style="Muted.TLabel").grid(
+                row=0, column=n, sticky="w")
+        ttk.Entry(fields, textvariable=self.voice_name, width=22).grid(
+            row=1, column=0, sticky="w", padx=(0, px(14)))
+        names = sorted({name for name, _ in LANG_PROFILES.values()}
+                       | set(LANG_EXPECT))
+        ttk.Combobox(fields, textvariable=self.voice_lang, width=18,
+                     values=[AUTO_LANGUAGE] + names).grid(
+            row=1, column=1, sticky="w", padx=(0, px(14)))
+        self.mic_combo = ttk.Combobox(fields, textvariable=self.voice_mic,
+                                      width=20, state="readonly")
+        self.mic_combo.grid(row=1, column=2, sticky="ew")
+        fields.columnconfigure(2, weight=1)
+        ttk.Button(fields, text="Look again", command=self.find_mics).grid(
+            row=1, column=3, padx=(px(8), 0))
 
-    def _build_models_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.models_tab = tab
-        self.nb.add(tab, text="  Models  ")
+        run = ttk.Frame(form)
+        run.pack(fill="x", pady=(px(14), 0))
+        self.mic_btn = ttk.Button(run, text="Record", style="Record.TButton",
+                                  command=self.toggle_mic, width=20)
+        self.mic_btn.pack(side="left")
+        self.mic_time = tk.StringVar(value="0:00")
+        ttk.Label(run, textvariable=self.mic_time, style="Big.TLabel",
+                  width=6, anchor="e").pack(side="left", padx=px(12))
+        meter = ttk.Frame(run)
+        meter.pack(side="left", fill="x", expand=True)
+        self.mic_level = ttk.Progressbar(meter, mode="determinate", maximum=100)
+        self.mic_level.pack(fill="x")
+        self.mic_status = tk.StringVar(value="Press Record and speak normally.")
+        self._note(meter, variable=self.mic_status).pack(fill="x",
+                                                         pady=(px(3), 0))
 
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        for text, cmd in (("Add model", self.add_profile),
-                          ("Edit", self.edit_profile),
-                          ("Remove", self.remove_profile),
-                          ("Use for collection", self.use_profile),
-                          ("Test selected", self.test_selected_profile),
-                          ("Reload from file", self.reload_profiles),
-                          ("Save to file", self.save_profiles_to_disk)):
-            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=3)
+        listing = self._card(page, "Your recordings")
+        listing.pack(fill="both", expand=True, pady=(px(12), 0))
+        self.voice_tree = self._table(listing, (
+            ("time", "Recorded (UTC)", 130), ("who", "Speaker", 130),
+            ("lang", "Language", 90), ("dur", "Length", 60, "center"),
+            ("text", "Transcript", 0)))
+        self.voice_tree.bind("<Double-1>", self._open_clip_from)
+        self._note(listing, "Double-click a recording to listen, correct or "
+                         "approve it.").pack(fill="x", pady=(px(4), 0))
 
+    # -- transcripts ---------------------------------------------------
+    def _build_transcripts_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "transcripts", "Transcripts", "Transcripts",
+            "Select a clip, listen, correct the text and approve it.",
+            on_show=self.reload_transcripts, card=False)
+        self._menu(actions, "Clean up", (
+            ("Remove failed and pending rows...", self.purge_unusable_rows),
+        )).pack(side="right")
+        self.ttk.Button(actions, text="Export now",
+                        command=self.rebuild_exports).pack(
+            side="right", padx=px(6))
+
+        # the editor is packed first so a small window shrinks the list instead
+        detail = self._card(page)
+        detail.pack(side="bottom", fill="x", pady=(px(12), 0))
+        self.detail_title = tk.StringVar(value="Select a clip above")
+        head = ttk.Frame(detail)
+        head.pack(fill="x")
+        ttk.Label(head, textvariable=self.detail_title,
+                  style="Head.TLabel").pack(side="left")
+        self.edit_status = tk.StringVar(value="")
+        self._buttons(head, ("Save language", self.save_language),
+                      side="right")
+        self._lang_choices = language_choices()
+        self.detail_lang = tk.StringVar()
+        self.detail_lang_combo = ttk.Combobox(
+            head, textvariable=self.detail_lang, width=20, state="readonly",
+            values=[display for display, _ in self._lang_choices])
+        self.detail_lang_combo.pack(side="right")
+        ttk.Label(head, text="Language", style="Muted.TLabel").pack(
+            side="right", padx=px(6))
+        ttk.Label(head, textvariable=self.edit_status,
+                  style="Good.TLabel").pack(side="right", padx=px(12))
+        self.detail_meta = tk.StringVar(value="")
+        self._note(detail, variable=self.detail_meta).pack(fill="x")
+        self.detail_text = tk.Text(
+            detail, height=5, wrap="word", font=self.look.font(1), undo=True,
+            relief="flat", highlightthickness=1, padx=px(8), pady=px(6))
+        self._paper(self.detail_text)
+        self.detail_text.pack(fill="x", pady=(px(6), px(8)))
+        self.detail_text.bind("<<Modified>>", self._on_detail_modified)
+
+        btns = ttk.Frame(detail)
+        btns.pack(fill="x")
+        _, self.save_btn, _, _ = self._buttons(
+            btns, ("Play", self.play_selected),
+            ("Save correction", self.save_transcript),
+            ("Approve, next", self.approve_transcript, "Accent.TButton"),
+            ("Exclude", lambda: self.set_keep(False)))
+        self.save_btn.configure(state="disabled")
+        self.compare_btn = ttk.Button(btns, text="Compare models",
+                                      command=self.compare_models,
+                                      state="disabled")
+        self.compare_btn.pack(side="left", padx=(0, px(6)))
+        self._menu(btns, "More", (
+            ("Undo my typing", self.revert_transcript),
+            ("Restore the model's text", self.restore_machine_transcript),
+            ("Include in the dataset again", lambda: self.set_keep(True)),
+            ("Copy the text", self.copy_selected))).pack(side="left")
+
+        listing = self._card(page)
+        listing.pack(fill="both", expand=True)
+        bar = ttk.Frame(listing)
+        bar.pack(fill="x", pady=(0, px(10)))
+        self.bulk_button = self._menu(bar, "Bulk actions", (
+            ("Approve", lambda: self.bulk("approve")),
+            ("Exclude from the dataset", lambda: self.bulk("exclude")),
+            ("Include in the dataset", lambda: self.bulk("include")), None,
+            ("Ask more models about these clips...", self.ask_more_models),
+            None,
+            ("Select every clip on this page", self._select_page)))
+        self.bulk_button.pack(side="left", padx=(0, px(14)))
+        self.tr_view = tk.StringVar(value="All clips")
+        self.tr_language = tk.StringVar(value="All languages")
+        view = ttk.Combobox(bar, textvariable=self.tr_view, width=21,
+                            state="readonly", values=list(TRANSCRIPT_VIEWS))
+        self.tr_language_combo = ttk.Combobox(
+            bar, textvariable=self.tr_language, width=15, state="readonly")
+        for combo in (view, self.tr_language_combo):
+            combo.pack(side="left", padx=(0, px(8)))
+            combo.bind("<<ComboboxSelected>>",
+                       lambda e: self.reload_transcripts())
+        ttk.Label(bar, text="Search").pack(side="left", padx=(px(6), px(6)))
+        self.tr_filter = tk.StringVar()
+        ent = ttk.Entry(bar, textvariable=self.tr_filter, width=26)
+        ent.pack(side="left")
+        self.search_later = None
+
+        def typed(*_):
+            # wait for a pause in the typing; large datasets take a moment
+            self._drop_search()
+            self.search_later = self.root.after(300, self.reload_transcripts)
+
+        self.tr_filter.trace_add("write", typed)
+        foot = ttk.Frame(listing)
+        foot.pack(side="bottom", fill="x", pady=(px(8), 0))
+        self.tr_count = tk.StringVar(value="No clips")
+        self.page_bar = ttk.Frame(foot)
+        self.page_bar.pack(side="right")
+        ttk.Label(foot, textvariable=self.tr_count,
+                  style="Muted.TLabel").pack(side="right", padx=px(12))
+        ttk.Label(foot, text="Ctrl or Shift and click selects several clips",
+                  style="Muted.TLabel").pack(side="left")
+
+        self.tr_page, self.tr_sort, self.tr_rows = 0, ("time", True), []
+        self.tr_tree = self._table(listing, (
+            ("time", "Recorded (UTC)", 126), ("station", "Station", 160),
+            ("lang", "Heard", 144), ("dur", "Length", 62, "center"),
+            ("models", "Models", 80, "center"), ("text", "Transcript", 0)),
+            first=("Status", 178), selectmode="extended")
+        for column in ("#0", "time", "station", "lang", "dur", "models",
+                       "text"):
+            self.tr_tree.heading(column, command=lambda c=column:
+                                 self._sort_transcripts(c))
+        self.tr_tree.bind("<Control-a>", lambda e: self._select_page())
+        self._tags(self.tr_tree, empty="-muted", dropped="-faint")
+        self.tr_tree.bind("<<TreeviewSelect>>", self._show_transcript)
+
+    # -- dataset -------------------------------------------------------
+    def _build_dataset_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "dataset", "Dataset", "Dataset",
+            "What you have so far, and how well it is balanced.",
+            on_show=self.refresh_dataset, card=False)
+        self._menu(actions, "Clean up", (
+            ("Delete audio that cannot be used...",
+             self.cleanup_unusable_audio),
+            ("Look for interrupted recordings...",
+             self.cleanup_interrupted_audio))).pack(side="right")
+        self._menu(actions, "Open", (
+            ("Dataset folder", self.open_outdir),
+            ("Excel workbook", lambda: self.open_file("dataset.xlsx")),
+            ("Readable CSV", lambda: self.open_file("dataset_readable.csv")),
+            ("All models' answers", lambda: self.open_file("transcripts.csv")),
+        )).pack(side="right", padx=px(6))
+        self._buttons(actions, ("Export now", self.rebuild_exports,
+                                "Accent.TButton"), side="right")
+        self.ds_tiles = self._tiles(page, (
+            ("clips", "Clips"), ("audio", "Audio"), ("usable", "Usable"),
+            ("check", "Need checking"), ("empty", "No speech"),
+            ("failed", "Failed or waiting")))
+        card = self._card(page)
+        card.pack(fill="both", expand=True, pady=(px(12), 0))
+        bar = ttk.Frame(card)
+        bar.pack(fill="x", pady=(0, px(10)))
+        self.ds_group = tk.StringVar(value="Language")
+        for name in DATASET_GROUPS:
+            ttk.Radiobutton(bar, text=name, value=name,
+                            variable=self.ds_group, style="Switch.Toolbutton",
+                            command=self.refresh_dataset).pack(side="left")
+        self._buttons(bar,
+                      ("Fix failed, empty and cut-off clips", self.run_retry),
+                      ("Ask more models...", self.ask_more_models),
+                      side="right")
+        self.ds_verdict = tk.StringVar()
+        ttk.Label(card, textvariable=self.ds_verdict,
+                  style="Head.TLabel").pack(anchor="w", pady=(0, px(6)))
+        plot = ttk.Frame(card)
+        plot.pack(fill="x", pady=(0, px(12)))
+        self.ds_chart = Chart(plot, self.look, 196)
+        self.ds_summary = tk.StringVar(value="No dataset yet")
+        self._note(card, variable=self.ds_summary).pack(
+            side="bottom", fill="x", pady=(px(8), 0))
+        self.ds_tree = self._table(card, (
+            ("value", "Group", 0), ("clips", "Clips", 64, "center"),
+            ("audio", "Audio", 100, "center"),
+            ("usable", "Usable", 100, "center"),
+            ("share", "Share", 62, "center"),
+            ("parity", "Still needed", 100, "center"),
+            ("labelled", "Transcribed", 90, "center"),
+            ("empty", "No speech", 80, "center"),
+            ("failed", "Failed", 62, "center"),
+            ("detected", "Languages heard", 160)))
+        self._tags(self.ds_tree, under="row_busy")
+
+    # -- train ---------------------------------------------------------
+    def _build_train_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "train", "Train a model", "Train a model",
+            "Fine-tune an existing model on your dataset, or build your own.",
+            on_show=self.refresh_train, card=False)
+        self.train_stop, self.train_btn = self._buttons(
+            actions, ("Stop", lambda: self._stop_job("train")),
+            ("Start training", self.start_training, "Accent.TButton"),
+            side="right")
+        self.train_stop.configure(state="disabled")
+        self._buttons(actions, ("Only make the folder", self.prepare_training),
+                      side="right")
+
+        card = self._card(page)
+        card.pack(side="left", fill="y")
+        area = ScrollArea(card, self.look, width=400)
+        area.outer.pack(fill="both", expand=True)
+        left = ttk.Frame(area.inner)
+        left.pack(fill="both", expand=True, padx=(0, px(8)))
+        self.train_kind = tk.StringVar(value="stt")
+        ttk.Label(left, text="What to build", style="Head.TLabel").pack(
+            anchor="w")
+        for value, text in (
+                ("stt", "Speech to text: writes down what people say"),
+                ("tts", "Text to speech: speaks with your own voice")):
+            ttk.Radiobutton(left, text=text, value=value,
+                            variable=self.train_kind,
+                            command=self.refresh_train).pack(anchor="w", pady=1)
+
+        ttk.Label(left, text="Clips to learn from", style="Head.TLabel").pack(
+            anchor="w", pady=(px(14), px(4)))
+        self.train_summary = tk.StringVar()
+        self._note(left, variable=self.train_summary, style="TLabel").pack(
+            fill="x")
+        self.train_checked = tk.BooleanVar(value=False)
+        ttk.Checkbutton(left, text="Only transcripts I approved",
+                        variable=self.train_checked,
+                        command=self.refresh_train).pack(anchor="w",
+                                                         pady=(px(4), 0))
+        self.train_language = tk.StringVar(value="All languages")
+        self.train_language_combo = ttk.Combobox(
+            left, textvariable=self.train_language, state="readonly", width=26)
+        self.train_language_combo.bind("<<ComboboxSelected>>",
+                                       lambda e: self.refresh_train())
+        self.voice_box = ttk.Frame(left)
+        ttk.Label(self.voice_box, text="Voice").grid(row=0, column=0,
+                                                     sticky="w")
+        self.train_voice = tk.StringVar()
+        self.train_voice_combo = ttk.Combobox(
+            self.voice_box, textvariable=self.train_voice, state="readonly",
+            width=24)
+        self.train_voice_combo.grid(row=0, column=1, sticky="w", padx=px(8))
+        self.train_voice_combo.bind("<<ComboboxSelected>>",
+                                    lambda e: self.refresh_train())
+        self.voice_ok = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.voice_box, variable=self.voice_ok,
+                        text="This is my voice, or the speaker agreed to have\n"
+                             "a synthetic copy of it made").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(px(6), 0))
+
+        self.train_start_label = ttk.Label(left, text="Starting point",
+                                           style="Head.TLabel")
+        self.train_start_label.pack(anchor="w", pady=(px(14), px(4)))
+        self.train_scratch = tk.BooleanVar(value=False)
+        ttk.Radiobutton(left, value=False, variable=self.train_scratch,
+                        text="Fine-tune an existing model (recommended)",
+                        command=self._update_train_hint).pack(anchor="w")
+        self.train_base = tk.StringVar(value=list(STT_BASES)[1])
+        self.train_base_combo = ttk.Combobox(
+            left, textvariable=self.train_base, state="readonly",
+            values=list(STT_BASES), width=44)
+        self.train_base_combo.pack(anchor="w", padx=(px(20), 0), pady=px(4))
+        ttk.Radiobutton(left, value=True, variable=self.train_scratch,
+                        text="Build my own from zero",
+                        command=self._update_train_hint).pack(anchor="w")
+        self.train_hint = tk.StringVar()
+        self._note(left, variable=self.train_hint).pack(fill="x",
+                                                        pady=(px(4), 0))
+        self.train_azure = tk.BooleanVar(value=False)
+        ttk.Checkbutton(left, variable=self.train_azure,
+                        text="Also make upload files for Azure").pack(
+            anchor="w", pady=(px(12), 0))
+        self._note(left, "For Azure Custom Speech or custom voice, if you "
+                         "would rather train there.").pack(fill="x")
+
+        right = self._card(page)
+        right.pack(side="left", fill="both", expand=True, padx=(px(12), 0))
+        row = ttk.Frame(right)
+        row.pack(fill="x")
+        self.train_state = tk.StringVar(value="Not started")
+        ttk.Label(row, textvariable=self.train_state,
+                  style="Head.TLabel").pack(side="left")
+        self._buttons(row, ("Open folder", self.open_training_folder),
+                      side="right")
+        self.use_btn = ttk.Button(row, command=self.use_my_model,
+                                  text="Use my model", state="disabled")
+        self.use_btn.pack(side="right")
+        self.train_log = self._console(right)
+        self._train_print("What happens, and the training's progress, is shown "
+                          "here.\n")
+        self._help(right,
+                   "Start training makes a folder with your clips, their "
+                   "transcripts and the training program, installs PyTorch "
+                   "into it on the first run (2 to 6 GB) and starts. Clips the "
+                   "model never saw measure the result. An NVIDIA graphics "
+                   "card makes this many times faster. No such card? Copy the "
+                   "folder to a computer or cloud notebook that has one and "
+                   "run start_training there: it contains everything.").pack(
+            fill="x", pady=(px(6), 0))
+
+    def _paper(self, text, back="bg", edge="line"):
+        """Let a text box follow the theme."""
+        self.look.paint(lambda: text.configure(
+            background=UI[back], foreground=UI["text"],
+            insertbackground=UI["text"], highlightbackground=UI[edge],
+            highlightcolor=UI["accent"], selectbackground=UI["select"],
+            selectforeground=UI["text"]))
+
+    def _console(self, parent):
+        """A read-only box for output."""
+        px = self.look.px
+        wrap = self.ttk.Frame(parent)
+        wrap.pack(fill="both", expand=True, pady=(px(8), 0))
+        text = self.tk.Text(wrap, wrap="word", font=self.look.font(-1, mono=True),
+                            relief="flat", highlightthickness=1,
+                            padx=px(10), pady=px(8), state="disabled",
+                            width=20, height=8)
+        self._paper(text, "soft", "border")
+        bar = self.ttk.Scrollbar(wrap, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        return text
+
+    # -- stations ------------------------------------------------------
+    def _build_sources_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "stations", "Stations", "Radio stations",
+            "Find, add and test the streams you can record from.")
+        self._buttons(actions, ("Save changes", self.save_sources),
+                      ("Add station", self.add_station),
+                      ("Find stations...", self.discover_stations,
+                       "Accent.TButton"), side="right")
+        bar = ttk.Frame(page)
+        bar.pack(fill="x", pady=(0, px(6)))
+        ttk.Label(bar, text="Search").pack(side="left")
+        self.src_filter = tk.StringVar()
+        self.src_filter.trace_add("write", lambda *a: self._fill_sources())
+        ttk.Entry(bar, textvariable=self.src_filter, width=24).pack(
+            side="left", padx=(px(6), px(12)))
+        self._buttons(bar, ("Edit", self.edit_station),
+                      ("Switch on / off", self.toggle_station),
+                      ("Remove", self.remove_station))
+        self._menu(bar, "Test streams", (
+            ("Test selected", self.test_selected),
+            ("Test all", self.test_all),
+            ("Test untested", self.test_untested),
+            ("Test failed again", self.test_failed), None,
+            ("Clear results", self.clear_test_results))).pack(side="left")
+        ttk.Button(bar, text="Undo changes",
+                   command=self.reload_sources).pack(side="right")
+
+        testbar = ttk.Frame(page)
+        testbar.pack(fill="x", pady=(0, px(6)))
+        self.test_progress = ttk.Progressbar(testbar, mode="determinate",
+                                             length=px(200))
+        self.test_progress.pack(side="left")
+        self.test_status = tk.StringVar(value="no stream was tested yet")
+        ttk.Label(testbar, textvariable=self.test_status,
+                  style="Muted.TLabel").pack(side="left", padx=px(10))
+
+        self.src_tree = self._table(page, (
+            ("on", "On", 40, "center"), ("name", "Name", 210),
+            ("language", "Language", 90), ("country", "Country", 110),
+            ("region", "Region", 110), ("category", "Type", 76),
+            ("test", "Last test", 170), ("url", "Stream address", 0)),
+            selectmode="extended")
+        for col in self.src_tree["columns"]:
+            self.src_tree.heading(col,
+                                  command=lambda c=col: self._sort_sources(c))
+        self.src_tree.bind("<Button-1>", self._on_source_click)
+        self.src_tree.bind("<Double-1>", self._on_source_double)
+        self.sources_summary = tk.StringVar()
+        self._note(page, variable=self.sources_summary).pack(
+            fill="x", pady=(px(4), 0))
+
+    # -- models --------------------------------------------------------
+    def _build_models_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "models", "Models", "Speech-to-text models",
+            "The services that turn audio into text. Add a key to one of them "
+            "and it is ready.", on_show=self.refresh_profiles, card=False)
+        self._buttons(actions, ("Add model", self.add_profile,
+                                "Accent.TButton"), side="right")
+        whole, page = page, self._card(page)
+        page.pack(fill="both", expand=True)
+        bar = ttk.Frame(page)
+        bar.pack(fill="x", pady=(0, px(6)))
+        self._buttons(bar, ("Use this model", self.use_profile),
+                      ("Test", self.test_selected_profile),
+                      ("Edit", self.edit_profile),
+                      ("Add API key", self.add_key_to_profile))
+        self._menu(bar, "More", (
+            ("Remove", self.remove_profile), None,
+            ("Reload from file", self.reload_profiles),
+            ("Save to file", self.save_profiles_to_disk))).pack(side="left")
         self.models_status = tk.StringVar(value="")
-        ttk.Label(tab, textvariable=self.models_status,
-                  foreground="#444").pack(anchor="w", pady=(0, 4))
-
-        cols = ("use", "label", "kind", "model", "token", "endpoint",
-                "fallbacks", "test")
-        heads = ("In use", "Name", "Protocol", "Model ID", "Token",
-                 "API endpoint", "Falls back to", "Last test")
-        widths = (52, 190, 88, 140, 130, 280, 200, 170)
-        wrap = ttk.Frame(tab)
-        wrap.pack(fill="both", expand=True)
-        self.model_tree = ttk.Treeview(wrap, columns=cols, show="headings")
-        for c, h, w in zip(cols, heads, widths):
-            self.model_tree.heading(c, text=h)
-            self.model_tree.column(c, width=w,
-                                   anchor="center" if c in ("use", "kind") else "w")
-        vs = ttk.Scrollbar(wrap, orient="vertical",
-                           command=self.model_tree.yview)
-        self.model_tree.configure(yscrollcommand=vs.set)
-        self.model_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
+        self.model_tree = self._table(page, (
+            ("use", "In use", 54, "center"), ("label", "Name", 222),
+            ("ready", "Key", 165), ("model", "Model ID", 208),
+            ("fallbacks", "If it fails, try", 106), ("test", "Last test", 96),
+            ("endpoint", "Address", 0)), height=8)
         self.model_tree.bind("<Double-1>", lambda e: self.edit_profile())
-        self.model_tree.tag_configure("active", background="#e6f0ff",
-                                      font=("Segoe UI", 9, "bold"))
-        self.model_tree.tag_configure("bad", background="#ffe0e0")
-        self.model_tree.tag_configure("good", background="#e6f8e6")
-        self.model_tree.tag_configure("warning", background="#fff3cd")
+        self.model_tree.tag_configure("active", font=self.look.font(0, "bold"))
+        self._tags(self.model_tree, warning="row_busy")
+        self._note(page, variable=self.models_status).pack(fill="x",
+                                                           pady=(px(4), 0))
 
-        route = ttk.LabelFrame(tab, text="Send a language to a specific model",
-                               padding=8)
-        route.pack(fill="both", expand=True, pady=(8, 0))
-        rbar = ttk.Frame(route)
-        rbar.pack(fill="x", pady=(0, 6))
-        ttk.Label(rbar, text="Language:").pack(side="left")
+        page = self._card(whole, "Use a different model for one language")
+        page.pack(fill="both", expand=True, pady=(px(12), 0))
+        rbar = ttk.Frame(page)
+        rbar.pack(fill="x", pady=(0, px(6)))
         self.route_lang = tk.StringVar()
         self.route_lang_combo = ttk.Combobox(rbar, textvariable=self.route_lang,
                                              width=16, state="readonly")
-        self.route_lang_combo.pack(side="left", padx=(4, 10))
-        ttk.Label(rbar, text="use model:").pack(side="left")
+        self.route_lang_combo.pack(side="left")
+        ttk.Label(rbar, text="goes to").pack(side="left", padx=px(8))
         self.route_model = tk.StringVar()
         self.route_model_combo = ttk.Combobox(rbar, textvariable=self.route_model,
                                               width=30, state="readonly")
-        self.route_model_combo.pack(side="left", padx=(4, 10))
-        ttk.Button(rbar, text="Set route",
-                   command=self.set_route).pack(side="left")
-        ttk.Button(rbar, text="Clear route",
-                   command=self.clear_route).pack(side="left", padx=4)
-        ttk.Button(rbar, text="Clear all",
-                   command=self.clear_all_routes).pack(side="left")
+        self.route_model_combo.pack(side="left", padx=(0, px(10)))
+        self._buttons(rbar, ("Set", self.set_route),
+                      ("Clear", self.clear_route),
+                      ("Clear all", self.clear_all_routes))
+        self.route_tree = self._table(page, (
+            ("language", "Language", 130), ("stations", "Stations", 70,
+                                            "center"),
+            ("model", "Model used", 320), ("fallbacks", "If it fails, try", 0)),
+            height=5)
+        self._tags(self.route_tree, routed="row_info", default="-muted")
+        self._help(page,
+                   "Models and language rules are saved in source/models.json "
+                   "as you change them. A typed API key is different: you are "
+                   "asked once whether to write it into that plain-text file. "
+                   "Naming an environment variable keeps the key off the disk. "
+                   "\"Test\" records a few seconds from a live station and "
+                   "sends them to the model, which can cost a little. For a "
+                   "provider that is not listed, add a model and choose "
+                   "'openai' if it offers /v1/audio/transcriptions.").pack(
+            fill="x", pady=(px(6), 0))
 
-        cols = ("language", "stations", "model", "protocol", "fallbacks",
-                "endpoint")
-        heads = ("Language", "Stations", "Model used", "Protocol",
-                 "If it fails, try", "API endpoint")
-        widths = (130, 70, 200, 80, 260, 330)
-        self.route_tree = ttk.Treeview(route, columns=cols, show="headings",
-                                       height=7)
-        for c, h, w in zip(cols, heads, widths):
-            self.route_tree.heading(c, text=h)
-            self.route_tree.column(c, width=w,
-                                   anchor="center" if c in ("stations",
-                                                            "protocol") else "w")
-        vs2 = ttk.Scrollbar(route, orient="vertical",
-                            command=self.route_tree.yview)
-        self.route_tree.configure(yscrollcommand=vs2.set)
-        self.route_tree.pack(side="left", fill="both", expand=True)
-        vs2.pack(side="right", fill="y")
-        self.route_tree.tag_configure("routed", background="#e6f0ff")
-        self.route_tree.tag_configure("default", foreground="#666")
-
-        note = ttk.Frame(tab)
-        note.pack(fill="x", pady=(6, 0))
-        ttk.Label(note, foreground="#666", justify="left", wraplength=1180,
-                  text="Protocol 'openai' posts the audio to a "
-                       "/v1/audio/transcriptions style endpoint and sends the "
-                       "token as 'Authorization: Bearer ...'. Protocol "
-                       "'elevenlabs' posts to /v1/speech-to-text and sends "
-                       "'xi-api-key'. Protocol 'revolab' posts to RevoLab's "
-                       "native https://api.revolab.ai/v1/stt with a Bearer "
-                       "key (a docs.revolab.ai link is not an API endpoint "
-                       "and answers with HTTP 405). 'Test selected' "
-                       "records a few seconds "
-                       "from a live station and tests the selected model's "
-                       "ordered chain. A fallback success is shown as a "
-                       "warning because the selected primary did not work.\n"
-                       "Models and routes are written to source/models.json "
-                       "as you change them, so a restart keeps them. A typed "
-                       "API key is different: you are asked once, right after "
-                       "saving the model, whether to write it into that "
-                       "plain-text file. Until you say yes the Token column "
-                       "reads 'NOT SAVED - this session only'. Naming an "
-                       "environment variable keeps the secret off disk."
-                  ).pack(anchor="w")
-
-    def _build_keys_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  API Keys  ")
-
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        for text, cmd in (("Add key...", self.add_key_to_profile),
-                          ("Edit key...", self.set_key_allowance_dialog),
-                          ("Reset usage", self.reset_selected_key),
-                          ("Re-enable", self.enable_selected_key),
-                          ("Remove key", self.remove_selected_key),
-                          ("Refresh", self.refresh_keys)):
-            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=3)
+    # -- API keys ------------------------------------------------------
+    def _build_keys_page(self):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "keys", "API keys", "API keys",
+            "Several keys per model take turns; a rejected key is skipped.")
+        self._buttons(actions, ("Add key...", self.add_key_to_profile,
+                                "Accent.TButton"), side="right")
+        bar = ttk.Frame(page)
+        bar.pack(fill="x", pady=(0, px(6)))
+        self._buttons(bar, ("Edit...", self.set_key_allowance_dialog),
+                      ("Switch on again", self.enable_selected_key),
+                      ("Reset usage", self.reset_selected_key),
+                      ("Remove", self.remove_selected_key))
         self.keys_summary = tk.StringVar(value="no keys configured")
         ttk.Label(bar, textvariable=self.keys_summary,
-                  foreground="#444").pack(side="right")
-
-        cols = ("model", "key", "source", "status", "doing", "used", "limit",
-                "left", "clips", "audio", "last", "error")
-        heads = ("Model", "Key", "From", "Status", "Working on", "Used",
-                 "Allowance", "Left", "Clips", "Audio sent", "Last used",
-                 "Last error")
-        widths = (170, 90, 130, 90, 170, 110, 110, 110, 60, 90, 130, 200)
-        wrap = ttk.Frame(tab)
-        wrap.pack(fill="both", expand=True)
-        self.keys_tree = ttk.Treeview(wrap, columns=cols, show="headings")
-        for c, h, w in zip(cols, heads, widths):
-            self.keys_tree.heading(c, text=h)
-            self.keys_tree.column(c, width=w, anchor=(
-                "w" if c in ("model", "source", "doing", "error") else "center"))
-        vs = ttk.Scrollbar(wrap, orient="vertical",
-                           command=self.keys_tree.yview)
-        self.keys_tree.configure(yscrollcommand=vs.set)
-        self.keys_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
+                  style="Muted.TLabel").pack(side="right")
+        self.keys_tree = self._table(page, (
+            ("model", "Model", 190), ("key", "Key", 88),
+            ("source", "From", 155), ("status", "Status", 70),
+            ("doing", "Working on", 90), ("used", "Used", 86, "center"),
+            ("limit", "Allowance", 82, "center"),
+            ("left", "Left", 82, "center"), ("clips", "Clips", 48, "center"),
+            ("audio", "Audio", 78, "center"), ("last", "Last used", 100),
+            ("error", "Last error", 0)))
         self.keys_tree.bind("<Double-1>", self.set_key_allowance_dialog)
-        self.keys_tree.tag_configure("busy", background="#e8f0fe")
-        self.keys_tree.tag_configure("quota", background="#fff3e0")
-        self.keys_tree.tag_configure("invalid", background="#ffe0e0")
-        self.keys_tree.tag_configure("exhausted", background="#f3e0ff")
-
-        ttk.Label(tab, foreground="#666", justify="left", wraplength=1180,
-                  text="Usage refreshes by itself, including work done by a "
-                       "command-line run or another window. Double-click a row "
-                       "(or press 'Edit key...') to rename it, change its "
-                       "allowance, or paste a renewed key into the same slot. "
-                       "Every key configured on the Models tab appears here. "
-                       "A key that a provider rejects is disabled immediately "
-                       "and skipped from then on; a key that reports being out "
-                       "of allowance rests briefly, then is retried. Set an "
-                       "allowance to match what you bought -- minutes, audio "
-                       "hours, clips, characters or estimated tokens -- and the "
-                       "key is retired on its own once used up, before a "
-                       "request is wasted on it. Usage is stored in "
-                       f"{KEY_STATE_FILE} by key digest only, so that file "
-                       "holds no secrets."
-                  ).pack(anchor="w", pady=(6, 0))
+        self._tags(self.keys_tree, quota="row_busy", invalid="row_bad",
+                   exhausted="row_bad")
+        self._help(page,
+                   "Set an allowance to match what you bought (minutes, audio "
+                   "hours, clips, characters or estimated tokens) and the key "
+                   "is retired once it is used up. A key that a provider "
+                   "rejects is switched off at once; one that is over its "
+                   "limit rests for a moment and is tried again. Usage is "
+                   f"stored in {KEY_STATE_FILE} by a fingerprint of the key, "
+                   "never the key itself.").pack(fill="x", pady=(px(6), 0))
         self.refresh_keys()
+
+    # -- log and about -------------------------------------------------
+    def _build_log_page(self, parent):
+        ttk, px = self.ttk, self.look.px
+        page, actions = self.nb.add("log", "Activity log", parent=parent)
+        self.level_var = self.tk.StringVar(value="normal")
+        self._buttons(actions, ("Clear", self._clear_log), side="right")
+        cb = ttk.Combobox(actions, textvariable=self.level_var, width=10,
+                          state="readonly", values=list(LOG_LEVELS))
+        cb.pack(side="right", padx=px(6))
+        cb.bind("<<ComboboxSelected>>",
+                lambda e: set_log_level(self.level_var.get()))
+        ttk.Label(actions, text="Detail").pack(side="right")
+        self.log_text = self._console(page)
+        self.log_text.configure(wrap="none")
+
+    def _build_about_page(self, parent):
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        page, actions = self.nb.add(
+            "about", "About and terms", APP_NAME,
+            f"{APP_VERSION}, made by {APP_AUTHOR}", parent=parent)
+        self._buttons(actions, (APP_WEBSITE, self._open_website), side="right")
+        bar = ttk.Frame(page)
+        bar.pack(fill="x", pady=(0, px(8)))
+        self.about_view = tk.StringVar(value="Disclaimer")
+        for name in LEGAL_FILES:
+            ttk.Radiobutton(bar, text=name, value=name,
+                            variable=self.about_view,
+                            style="Switch.Toolbutton",
+                            command=self._show_about).pack(side="left")
+        self._buttons(bar, ("Copy", self._copy_disclaimer), side="right")
+        wrap = ttk.Frame(page)
+        wrap.pack(fill="both", expand=True)
+        self.about_text = tk.Text(
+            wrap, wrap="word", font=self.look.font(), relief="flat",
+            padx=px(18), pady=px(14), spacing1=px(2), spacing3=px(2),
+            highlightthickness=1)
+        self._paper(self.about_text, "bg", "bg")
+        bar = ttk.Scrollbar(wrap, orient="vertical",
+                            command=self.about_text.yview)
+        self.about_text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.about_text.pack(side="left", fill="both", expand=True)
+        self.about_text.tag_configure("h", font=self.look.font(2, "bold"),
+                                      spacing1=px(12))
+        self.about_text.tag_configure("b", font=self.look.font(0, "bold"))
+        self._show_about()
+
+    def _show_about(self):
+        box = self.about_text
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        for line in legal_text(self.about_view.get()).splitlines():
+            if line.startswith("#"):
+                box.insert("end", line.lstrip("# ") + "\n", "h")
+                continue
+            # [text](link) -> text (link), **bold** -> bold, *note* -> note
+            line = re.sub(r"\[([^\]]+)\]\(https?://\1/?\)", r"\1", line)
+            line = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", line)
+            line = re.sub(r"^\*([^* ][^*]*)\*$", r"\1", line)
+            line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+            line = re.sub(r"^(\s*)[-*] ", "\\1\u2022 ", line).replace("`", "")
+            for n, part in enumerate(line.split("**")):
+                box.insert("end", part, "b" if n % 2 else "")
+            box.insert("end", "\n")
+        box.configure(state="disabled")
+
+    def _open_website(self):
+        try:
+            import webbrowser
+            webbrowser.open(f"https://{APP_WEBSITE}")
+        except Exception as exc:                            # noqa: BLE001
+            log(f"could not open {APP_WEBSITE}: {exc!r}")
+
+    def _copy_disclaimer(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(legal_text(self.about_view.get()))
+        log(f"{self.about_view.get()} copied to the clipboard")
 
     # -- API keys ------------------------------------------------------
     def _fmt_amount(self, value, unit: str) -> str:
@@ -8332,235 +12048,6 @@ class RadioDatasetApp:
         log(f"removed key {row['digest']} from '{profile['label']}'")
         self._autosave_models(f"keys for '{profile['label']}'")
 
-    def _build_transcripts_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  Transcripts  ")
-
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        ttk.Label(bar, text="Filter:").pack(side="left")
-        self.tr_filter = tk.StringVar()
-        ent = ttk.Entry(bar, textvariable=self.tr_filter, width=34)
-        ent.pack(side="left", padx=6)
-        ent.bind("<Return>", lambda e: self.reload_transcripts())
-        ttk.Button(bar, text="Apply", command=self.reload_transcripts).pack(
-            side="left")
-        ttk.Button(bar, text="Load from dataset",
-                   command=self.reload_transcripts).pack(side="left", padx=6)
-        ttk.Button(bar, text="Clear view", command=self.clear_transcripts).pack(
-            side="left")
-        ttk.Button(bar, text="Remove failed / pending rows...",
-                   command=self.purge_unusable_rows).pack(side="left", padx=6)
-        self.autoscroll = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="follow newest",
-                        variable=self.autoscroll).pack(side="left", padx=10)
-        self.tr_count = tk.StringVar(value="0 shown")
-        ttk.Label(bar, textvariable=self.tr_count,
-                  foreground="#444").pack(side="right")
-
-        split = ttk.Frame(tab)
-        split.pack(fill="both", expand=True)
-        cols = ("time", "station", "country", "lang", "dur", "chars", "text")
-        heads = ("Recorded (UTC)", "Station", "Country", "Detected",
-                 "Length", "Chars", "Transcript")
-        widths = (135, 190, 110, 90, 62, 60, 560)
-        self.tr_tree = ttk.Treeview(split, columns=cols, show="headings")
-        for c, h, w in zip(cols, heads, widths):
-            self.tr_tree.heading(c, text=h)
-            self.tr_tree.column(c, width=w,
-                                anchor="w" if c in ("station", "text") else "center")
-        vs = ttk.Scrollbar(split, orient="vertical", command=self.tr_tree.yview)
-        self.tr_tree.configure(yscrollcommand=vs.set)
-        self.tr_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        self.tr_tree.tag_configure("empty", foreground="#999")
-        self.tr_tree.tag_configure("mismatch", background="#fff3e0")
-        self.tr_tree.tag_configure("edited", background="#e8f5e9")
-        self.tr_tree.tag_configure("dropped", foreground="#c00")
-        self.tr_tree.bind("<<TreeviewSelect>>", self._show_transcript)
-
-        detail = ttk.LabelFrame(tab, text="Selected clip - edit the transcript "
-                                          "and press Save", padding=6)
-        detail.pack(fill="x", pady=(8, 0))
-        self.detail_meta = tk.StringVar(value="select a row above")
-        ttk.Label(detail, textvariable=self.detail_meta,
-                  foreground="#333").pack(anchor="w")
-        self.detail_text = tk.Text(detail, height=7, wrap="word",
-                                   font=("Segoe UI", 10), undo=True)
-        self.detail_text.pack(fill="x", pady=(4, 0))
-        self.detail_text.bind("<<Modified>>", self._on_detail_modified)
-
-        langbar = ttk.Frame(detail)
-        langbar.pack(fill="x", pady=(6, 0))
-        ttk.Label(langbar, text="Detected language:").pack(side="left")
-        self._lang_choices = language_choices()
-        self.detail_lang = tk.StringVar()
-        self.detail_lang_combo = ttk.Combobox(
-            langbar, textvariable=self.detail_lang, width=26, state="readonly",
-            values=[display for display, _ in self._lang_choices])
-        self.detail_lang_combo.pack(side="left", padx=(4, 6))
-        ttk.Button(langbar, text="Save language",
-                   command=self.save_language).pack(side="left")
-        ttk.Label(langbar, foreground="#666", wraplength=760, justify="left",
-                  text="use this when the transcript is right but the language "
-                       "was detected wrongly; the text is left untouched and "
-                       "the language match is recalculated"
-                  ).pack(side="left", padx=8)
-
-        btns = ttk.Frame(detail)
-        btns.pack(fill="x", pady=(4, 0))
-        self.save_btn = ttk.Button(btns, text="Save transcript",
-                                   command=self.save_transcript,
-                                   state="disabled")
-        self.save_btn.pack(side="left")
-        ttk.Button(btns, text="Revert",
-                   command=self.revert_transcript).pack(side="left", padx=6)
-        ttk.Button(btns, text="Restore machine version",
-                   command=self.restore_machine_transcript).pack(side="left")
-        ttk.Separator(btns, orient="vertical").pack(side="left", fill="y",
-                                                    padx=10)
-        ttk.Button(btns, text="Play audio",
-                   command=self.play_selected).pack(side="left")
-        ttk.Button(btns, text="Copy",
-                   command=self.copy_selected).pack(side="left", padx=6)
-        ttk.Separator(btns, orient="vertical").pack(side="left", fill="y",
-                                                    padx=10)
-        ttk.Button(btns, text="Approve as-is",
-                   command=self.approve_transcript).pack(side="left")
-        ttk.Button(btns, text="Exclude from dataset",
-                   command=lambda: self.set_keep(False)).pack(side="left",
-                                                             padx=6)
-        ttk.Button(btns, text="Include again",
-                   command=lambda: self.set_keep(True)).pack(side="left")
-        self.edit_status = tk.StringVar(value="")
-        ttk.Label(btns, textvariable=self.edit_status,
-                  foreground="#0a6").pack(side="right")
-
-    def _build_dataset_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  Dataset  ")
-
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        for text, cmd in (("Refresh", self.refresh_dataset),
-                          ("Rebuild Excel + CSVs", self.rebuild_exports),
-                          ("Delete unusable clips (failed / no speech / "
-                           "excluded)", self.cleanup_unusable_audio),
-                          ("Audit / clean interrupted audio...",
-                           self.cleanup_interrupted_audio),
-                          ("Open dataset folder", self.open_outdir),
-                          ("Open Excel", lambda: self.open_file("dataset.xlsx")),
-                          ("Open readable CSV",
-                           lambda: self.open_file("dataset_readable.csv")),
-                          ("Label failed / empty clips", self.run_retry)):
-            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=3)
-
-        self.ds_summary = tk.StringVar(value="no dataset yet")
-        ttk.Label(tab, textvariable=self.ds_summary,
-                  font=("Consolas", 9)).pack(anchor="w", pady=(0, 6))
-
-        cols = ("group", "value", "clips", "audio", "usable", "share",
-                "parity", "labelled", "empty", "failed", "rate", "detected")
-        heads = ("Grouped by", "Value", "Clips", "Audio", "Usable audio",
-                 "% of usable", "Need for parity", "Labelled", "No speech",
-                 "Failed", "Label rate", "Languages detected")
-        widths = (100, 200, 60, 100, 100, 90, 110, 75, 80, 60, 80, 200)
-        wrap = ttk.Frame(tab)
-        wrap.pack(fill="both", expand=True)
-        self.ds_tree = ttk.Treeview(wrap, columns=cols, show="headings")
-        for c, h, w in zip(cols, heads, widths):
-            self.ds_tree.heading(c, text=h)
-            self.ds_tree.column(c, width=w,
-                                anchor="w" if c in ("value", "detected") else "center")
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.ds_tree.yview)
-        self.ds_tree.configure(yscrollcommand=vs.set)
-        self.ds_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        self.ds_tree.tag_configure("head", background="#eef2f7",
-                                   font=("Segoe UI", 9, "bold"))
-        self.ds_tree.tag_configure("under", background="#fff3e0")
-        self.ds_tree.tag_configure("over", background="#e8f0fe")
-
-    def _build_about_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  About  ")
-
-        head = ttk.Frame(tab)
-        head.pack(fill="x", pady=(4, 8))
-        ttk.Label(head, text=APP_NAME,
-                  font=("Segoe UI", 15, "bold")).pack(anchor="w")
-        ttk.Label(head, text=APP_VERSION,
-                  font=("Segoe UI", 10)).pack(anchor="w", pady=(1, 0))
-        ttk.Label(head, text=f"Made by {APP_AUTHOR}",
-                  font=("Segoe UI", 11)).pack(anchor="w", pady=(2, 0))
-        link = ttk.Label(head, text=APP_WEBSITE, foreground="#06c",
-                         font=("Segoe UI", 11, "underline"), cursor="hand2")
-        link.pack(anchor="w")
-        link.bind("<Button-1>", lambda e: self._open_website())
-
-        box = ttk.LabelFrame(tab, text="Disclaimer", padding=8)
-        box.pack(fill="both", expand=True)
-        text = tk.Text(box, wrap="word", font=("Segoe UI", 10),
-                       background="#fbfbfb", relief="flat")
-        vs = ttk.Scrollbar(box, orient="vertical", command=text.yview)
-        text.configure(yscrollcommand=vs.set)
-        text.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        body = DISCLAIMER.split("DISCLAIMER", 1)[-1].strip()
-        text.insert("1.0", body)
-        for heading in ("Purpose", "Use at your own risk", "Copyright and law",
-                        "Where the streams come from",
-                        "Be a considerate client"):
-            idx = text.search(heading, "1.0", stopindex="end")
-            if idx:
-                text.tag_add("h", idx, f"{idx} lineend")
-        text.tag_configure("h", font=("Segoe UI", 10, "bold"),
-                           foreground="#333")
-        text.configure(state="disabled")
-
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=(8, 0))
-        ttk.Button(btns, text="Open dkly.net",
-                   command=self._open_website).pack(side="left")
-        ttk.Button(btns, text="Copy disclaimer",
-                   command=self._copy_disclaimer).pack(side="left", padx=6)
-
-    def _open_website(self):
-        try:
-            import webbrowser
-            webbrowser.open(f"https://{APP_WEBSITE}")
-        except Exception as exc:                            # noqa: BLE001
-            log(f"could not open {APP_WEBSITE}: {exc!r}")
-
-    def _copy_disclaimer(self):
-        self.root.clipboard_clear()
-        self.root.clipboard_append(DISCLAIMER)
-        log("disclaimer copied to the clipboard")
-
-    def _build_log_tab(self):
-        ttk, tk = self.ttk, self.tk
-        tab = ttk.Frame(self.nb, padding=8)
-        self.nb.add(tab, text="  Activity log  ")
-        bar = ttk.Frame(tab)
-        bar.pack(fill="x", pady=(0, 6))
-        ttk.Label(bar, text="Detail level:").pack(side="left")
-        self.level_var = tk.StringVar(value="normal")
-        cb = ttk.Combobox(bar, textvariable=self.level_var, width=10,
-                          state="readonly", values=list(LOG_LEVELS))
-        cb.pack(side="left", padx=6)
-        cb.bind("<<ComboboxSelected>>",
-                lambda e: set_log_level(self.level_var.get()))
-        ttk.Button(bar, text="Clear", command=self._clear_log).pack(side="left")
-        self.log_text = tk.Text(tab, wrap="none", font=("Consolas", 9),
-                                background="#111", foreground="#d6d6d6")
-        vs = ttk.Scrollbar(tab, orient="vertical", command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=vs.set)
-        self.log_text.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-
     # -- helpers -------------------------------------------------------
     def _load_station_dicts(self) -> list:
         path = resolve_config(self.config_path)
@@ -8570,7 +12057,7 @@ class RadioDatasetApp:
             return [dict(s) for s in raw]
         return builtin_station_dicts()
 
-    # -- speech-to-text profiles (Models tab) ---------------------------
+    # -- speech-to-text profiles (Models page) ---------------------------
     def _tokens_on_disk(self) -> dict:
         """profile id -> keys currently stored in the models file."""
         if not self.models_path.exists():
@@ -8653,7 +12140,7 @@ class RadioDatasetApp:
         return self.profiles[0] if self.profiles else None
 
     def refresh_profiles(self):
-        if not hasattr(self, "model_tree"):
+        if not hasattr(self, "keys_tree"):
             return
         labels = [p["label"] for p in self.profiles]
         self.profile_combo.configure(values=labels)
@@ -8662,6 +12149,7 @@ class RadioDatasetApp:
         active = self._active_profile()
         by_ref = {p["id"]: p["label"] for p in self.profiles}
 
+        selected = self.model_tree.selection()
         self.model_tree.delete(*self.model_tree.get_children())
         for p in self.profiles:
             res = self.profile_tests.get(p["id"], "")
@@ -8679,49 +12167,34 @@ class RadioDatasetApp:
             self.model_tree.insert(
                 "", "end", iid=p["id"],
                 values=("\u2713" if active and p["id"] == active["id"] else "",
-                        p["label"], p["kind"], p["model"],
-                        self._token_summary(p), p["endpoint"],
-                        " -> ".join(names) or "-", res),
+                        p["label"],
+                        self._token_summary(p) if self._ready(p)
+                        else "needs a key", p["model"],
+                        " -> ".join(names) or "-", res, p["endpoint"]),
                 tags=tuple(tags))
+        self.model_tree.selection_set(
+            [iid for iid in selected if self.model_tree.exists(iid)])
+        ready = sum(self._ready(p) for p in self.profiles)
         self.models_status.set(
-            f"{len(self.profiles)} model(s) configured | file: "
-            f"{self.models_path}"
-            + (f" | default: {active['label']}" if active else "")
-            + (f" | {len(self.routes)} language route(s)" if self.routes else ""))
+            f"{ready} of {len(self.profiles)} models are ready. "
+            f"File: {self.models_path}")
         self._update_profile_hint()
+        self._refresh_also_menu()
         self.refresh_routes()
 
     def _update_profile_hint(self):
         p = self._active_profile()
         if not p:
-            self.profile_hint.set("no model configured - add one on the "
-                                  "Models tab")
+            self.profile_hint.set("No model yet. Add one on the Models page.")
             return
         by_ref = {x["id"]: x["label"] for x in self.profiles}
         names = [by_ref.get(str(r), str(r)) for r in (p.get("fallbacks") or [])]
         self.profile_hint.set(
-            f"{p['kind']} | model {p['model'] or '(none)'} | token "
-            f"{self._token_summary(p)} | {p['endpoint']}"
-            + (f"\nif it fails: {' -> '.join(names)}" if names else ""))
-        self.refresh_profiles_marker()
-
-    def refresh_profiles_marker(self):
-        """Move the 'in use' tick without rebuilding the whole table."""
-        if not hasattr(self, "model_tree"):
-            return
-        active = self._active_profile()
-        for p in self.profiles:
-            if not self.model_tree.exists(p["id"]):
-                continue
-            vals = list(self.model_tree.item(p["id"], "values"))
-            on = bool(active and p["id"] == active["id"])
-            vals[0] = "\u2713" if on else ""
-            vals[4] = self._token_summary(p)
-            tags = [t for t in self.model_tree.item(p["id"], "tags")
-                    if t != "active"]
-            if on:
-                tags.append("active")
-            self.model_tree.item(p["id"], values=vals, tags=tuple(tags))
+            ("Ready" if self._ready(p) else
+             "Needs an API key: add one on the Models page")
+            + (f". If it fails: {' -> '.join(names)}" if names else "")
+            + (f". {len(self.routes)} language(s) use another model"
+               if self.routes else ""))
 
     # -- per-language routing -------------------------------------------
     def refresh_routes(self):
@@ -8760,18 +12233,15 @@ class RadioDatasetApp:
             if prof:
                 self.route_tree.insert(
                     "", "end", iid=lang, tags=("routed",),
-                    values=(lang, n, prof["label"], prof["kind"],
-                            chain or "(nothing - the clip fails)",
-                            prof["endpoint"]))
+                    values=(lang, n, prof["label"],
+                            chain or "nothing, the clip fails"))
             else:
                 self.route_tree.insert(
                     "", "end", iid=lang, tags=("default",),
                     values=(lang, n,
-                            f"(default) {fallback['label']}" if fallback else "-",
-                            fallback["kind"] if fallback else "-",
-                            (chain or "(nothing - the clip fails)")
-                            if fallback else "-",
-                            fallback["endpoint"] if fallback else "-"))
+                            f"{fallback['label']} (default)" if fallback else "-",
+                            (chain or "nothing, the clip fails")
+                            if fallback else "-"))
 
     def set_route(self):
         lang = (self.route_lang.get() or "").lower()
@@ -9033,13 +12503,15 @@ class RadioDatasetApp:
 
         self._thread(work)
 
-    # -- station picker (Collect tab) -----------------------------------
+    # -- station picker (Radio page) -----------------------------------
     def refresh_picker(self):
         """Rebuild the picker, preserving choices; only new stations default on."""
         if not hasattr(self, "pick_tree"):
             return
         live = {s.get("id") for s in self.stations if s.get("id")}
-        genuinely_new = live - self.known_picker_ids
+        # nothing is ticked at first; stations added later are, right away
+        genuinely_new = (live - self.known_picker_ids if self.known_picker_ids
+                         else set())
         self.picked &= live
         self.picked.update(
             s.get("id") for s in self.stations
@@ -9047,9 +12519,12 @@ class RadioDatasetApp:
         self.known_picker_ids = live
 
         self.pick_tree.delete(*self.pick_tree.get_children())
+        needle = self.pick_filter.get().strip().lower()
         for s in self.stations:
             if not s.get("enabled", True):
                 continue                      # disabled = not recordable
+            if needle and needle not in station_words(s):
+                continue
             sid = s.get("id", "")
             on = sid in self.picked
             res = self.test_results.get(sid, "")
@@ -9060,7 +12535,8 @@ class RadioDatasetApp:
                 tags.append("bad")
             self.pick_tree.insert(
                 "", "end", iid=sid,
-                values=("\u2611" if on else "\u2610", sid, s.get("name", ""),
+                values=("\u2611" if on else "\u2610",
+                        s.get("name", "") or sid,
                         s.get("language", ""), s.get("country", ""),
                         s.get("category", ""), res),
                 tags=tuple(tags))
@@ -9071,18 +12547,19 @@ class RadioDatasetApp:
         available = [s for s in self.stations if s.get("enabled", True)]
         chosen = [s for s in available if s.get("id") in self.picked]
 
-        def describe(key, singular, plural):
+        def describe(key, plural):
             values = sorted({str(s.get(key, "unknown")) for s in chosen})
             if len(values) == 1:
-                return f"{singular}: {values[0]}"
+                return values[0]
             return f"{len(values)} {plural}"
 
-        detail = " | ".join((describe("language", "language", "languages"),
-                             describe("country", "country", "countries"),
-                             describe("category", "type", "types")))
+        detail = ", ".join((describe("language", "languages"),
+                             describe("country", "countries"),
+                             describe("category", "types")))
         self.pick_summary.set(
-            f"{len(chosen)} of {len(available)} selected"
-            + (f" | {detail}" if chosen else ""))
+            f"{len(chosen)} of {len(available)} ticked"
+            + (f"  ({detail})" if chosen else ""))
+        self._update_target_hint()
 
     def _update_pick_test(self, sid: str):
         """Mirror a stream-test result into the picker's 'Last test' column."""
@@ -9090,7 +12567,7 @@ class RadioDatasetApp:
             return
         res = self.test_results.get(sid, "")
         vals = list(self.pick_tree.item(sid, "values"))
-        vals[6] = res
+        vals[5] = res
         tags = [t for t in self.pick_tree.item(sid, "tags") if t != "bad"]
         if res.startswith("FAIL"):
             tags.append("bad")
@@ -9130,12 +12607,6 @@ class RadioDatasetApp:
         ids = set(self.pick_tree.get_children())
         self.picked = (self.picked | ids) if on else (self.picked - ids)
         for sid in ids:
-            self._repaint_pick_row(sid)
-        self._update_pick_summary()
-
-    def _pick_invert(self):
-        for sid in self.pick_tree.get_children():
-            self.picked.symmetric_difference_update({sid})
             self._repaint_pick_row(sid)
         self._update_pick_summary()
 
@@ -9183,7 +12654,9 @@ class RadioDatasetApp:
             f"{len(self.picked)} selected)")
 
     def _clip_bounds(self):
-        """(min, max) seconds for random mode, or None for the weighted mix."""
+        """(min, max) seconds, or None for the weighted mix."""
+        if self.clip_mode.get() == "training":
+            return 8.0, 22.0
         if self.clip_mode.get() != "random":
             return None
         def num(var, default):
@@ -9197,18 +12670,11 @@ class RadioDatasetApp:
 
     def _update_clip_hint(self):
         bounds = self._clip_bounds()
-        if bounds is None:
-            self.clip_hint.set(
-                "clip lengths are drawn at random from the three bands above, "
-                "so the dataset mixes short and long utterances")
-            return
-        lo, hi = bounds
-        if hi <= lo:
-            self.clip_hint.set(f"every clip will be exactly {lo:.0f}s")
+        if self.clip_mode.get() == "random" and bounds[0] == bounds[1]:
+            self.clip_hint.set(f"Every clip will be {bounds[0]:.0f} s long.")
         else:
-            self.clip_hint.set(
-                f"each clip gets a fresh random length between {lo:.0f}s and "
-                f"{hi:.0f}s (uniform), average about {(lo + hi) / 2:.0f}s")
+            self.clip_hint.set("A clip runs on for a moment to end at a pause, "
+                               "not in the middle of a word.")
 
     def _target_hours(self):
         """None means 'until I press Stop'."""
@@ -9223,28 +12689,29 @@ class RadioDatasetApp:
 
     def _update_target_hint(self):
         target = self._target_hours()
-        if target is None:
-            self.target_hint.set("no limit - recording continues until you "
-                                 "press Stop")
-            return
-        if target <= 0:
-            self.target_hint.set("set at least one minute, or tick "
-                                 "'until I press Stop'")
-            return
-        n = max(1, len([s for s in self.stations
-                        if s.get("enabled", True) and s.get("id") in self.picked]))
-        secs = target * 3600
-        self.target_hint.set(
-            f"target {fmt_hms(secs)} of audio | {n} station(s) record at once, "
-            f"so about {fmt_hms(secs / n)} of waiting")
+        n = len([s for s in self.stations
+                 if s.get("enabled", True) and s.get("id") in self.picked])
+        if target is not None and target <= 0:
+            text = "Set at least one minute."
+        elif not n:
+            text = "Tick the stations you want in the list on the right."
+        elif target is None:
+            text = "No limit."
+        else:
+            text = (f"{n} station{'s record' if n > 1 else ' records'} at the "
+                    f"same time, so this takes about "
+                    f"{fmt_time(target * 3600 / n)}.")
+        if n > MANY_STATIONS:
+            text += (f" That is {n} streams at once: a heavy load for one "
+                     "computer and connection. Tick fewer if it struggles.")
+        self.target_hint.set(text)
 
     def _set_busy(self, busy: bool, message: str = ""):
         self.busy = busy
-        self.header_status.set(message or ("working..." if busy else "idle"))
+        self.header_status.set(message or ("Working..." if busy else "Ready"))
 
     def _selected_station_ids(self) -> list:
-        return [self.src_tree.item(i, "values")[1]
-                for i in self.src_tree.selection()]
+        return list(self.src_tree.selection())
 
     def _station_by_id(self, sid: str):
         for s in self.stations:
@@ -9272,10 +12739,10 @@ class RadioDatasetApp:
 
     # -- sources actions -----------------------------------------------
     def _source_row_values(self, s: dict) -> tuple:
-        enabled = bool(s.get("enabled", True))
-        return ("\u2713" if enabled else "\u2717", s.get("id", ""),
-                s.get("name", ""), s.get("language", ""), s.get("country", ""),
-                s.get("region", ""), s.get("category", ""),
+        return ("\u2611" if s.get("enabled", True) else "\u2610",
+                s.get("name", "") or s.get("id", ""), s.get("language", ""),
+                s.get("country", ""), s.get("region", ""),
+                s.get("category", ""),
                 self.test_results.get(s.get("id"), ""), s.get("url", ""))
 
     def _source_row_tags(self, s: dict) -> tuple:
@@ -9300,16 +12767,19 @@ class RadioDatasetApp:
                            tags=self._source_row_tags(s))
 
     def refresh_sources(self):
-        self.src_tree.delete(*self.src_tree.get_children())
-        on = 0
-        for s in self.stations:
-            on += bool(s.get("enabled", True))
-            self.src_tree.insert("", "end", iid=s.get("id", ""),
-                                 values=self._source_row_values(s),
-                                 tags=self._source_row_tags(s))
+        self._fill_sources()
         self.refresh_picker()
         self._update_sources_summary()
-        del on
+
+    def _fill_sources(self):
+        """Show the stations that match the search box."""
+        needle = self.src_filter.get().strip().lower()
+        self.src_tree.delete(*self.src_tree.get_children())
+        for s in self.stations:
+            if not needle or needle in station_words(s):
+                self.src_tree.insert("", "end", iid=s.get("id", ""),
+                                     values=self._source_row_values(s),
+                                     tags=self._source_row_tags(s))
 
     def _on_source_click(self, event):
         """Click the 'On' cell to enable/disable that station."""
@@ -9336,12 +12806,12 @@ class RadioDatasetApp:
 
     def _update_sources_summary(self):
         on = sum(1 for s in self.stations if s.get("enabled", True))
-        langs = sorted({str(s.get("language", "?")) for s in self.stations})
-        countries = sorted({str(s.get("country", "?")) for s in self.stations})
+        langs = {str(s.get("language", "?")) for s in self.stations}
+        countries = {str(s.get("country", "?")) for s in self.stations}
         self.sources_summary.set(
-            f"{len(self.stations)} stations ({on} enabled) | "
-            f"{len(langs)} languages: {', '.join(langs)} | "
-            f"{len(countries)} countries: {', '.join(countries)}")
+            f"{len(self.stations)} stations, {on} switched on, "
+            f"{len(langs)} languages, {len(countries)} countries. Click the box "
+            f"to switch a station on or off, double-click a row to edit it.")
 
     def _sort_sources(self, col):
         idx = self.src_tree["columns"].index(col)
@@ -9594,7 +13064,7 @@ class RadioDatasetApp:
                 self.stations.append(entry)
                 added += 1
             log(f"discover: added {added} new station(s) to the list"
-                + (" - press 'Save to file' to keep them" if added else ""))
+                + (" - press 'Save changes' to keep them" if added else ""))
 
             def wrap_up():
                 self.test_status.set(
@@ -9607,8 +13077,8 @@ class RadioDatasetApp:
         self._thread(work)
 
     # -- collection ----------------------------------------------------
-    def _collect_args(self):
-        args = build_parser().parse_args(["collect"])
+    def _collect_args(self, command="collect"):
+        args = build_parser().parse_args([command])
         # Preserve ASR/failover settings supplied when the GUI was launched,
         # then overlay values chosen in the GUI itself.
         for name in ("api", "model", "timeout", "asr_retries",
@@ -9630,7 +13100,7 @@ class RadioDatasetApp:
         args.models_file = str(self.models_path)
 
         # A running collection owns an immutable profile snapshot. Editing the
-        # Models tab therefore changes only the next run, never an in-flight one.
+        # Models page therefore changes only the next run, never an in-flight one.
         profiles_snapshot = copy.deepcopy(self.profiles)
         args._profiles = profiles_snapshot
         active = self._active_profile()
@@ -9645,6 +13115,8 @@ class RadioDatasetApp:
         args._route_table = build_route_table(profiles_snapshot,
                                               routes_snapshot)
         args.word_timestamps = self.word_timestamps_var.get()
+        args._also_profiles = copy.deepcopy(self._also_chosen())
+        args.recover = "auto" if self.recover_var.get() else "off"
 
         # Say out loud which model each language will use: a route that was
         # never saved, or a gateway without a key, is otherwise invisible.
@@ -9656,6 +13128,9 @@ class RadioDatasetApp:
                     f"({prof['model']})", level=0)
         else:
             log("routes: none - every station uses the model above", level=0)
+        if args._also_profiles:
+            log("also asking: " + ", ".join(
+                p["label"] for p in args._also_profiles), level=0)
         for lang in sorted(args._route_table):
             context = Station(id=f"route-{lang}", name=lang, url="",
                               language=lang)
@@ -9681,13 +13156,23 @@ class RadioDatasetApp:
 
     def start_collection(self):
         from tkinter import messagebox
-        if self.engine or self.busy or self.launching:
+        if self.engine or self.launching:
             return
+        if self.busy:
+            messagebox.showinfo("One moment", f"{self.header_status.get()}\n\n"
+                                "Try again when this has finished.",
+                                parent=self.root)
+            return
+        found = find_ffmpeg(self.base_args.ffmpeg)
+        if not found:
+            self.install_ffmpeg()
+            return
+        self.base_args.ffmpeg = found
         profile = self._active_profile()
         if not profile:
             messagebox.showerror("No model",
-                                 "Add a speech-to-text model on the Models tab.",
-                                 parent=self.root)
+                                 "Add a speech-to-text model on the Models "
+                                 "page.", parent=self.root)
             return
         args = self._collect_args()
         if args.hours is not None and args.hours <= 0:
@@ -9702,8 +13187,7 @@ class RadioDatasetApp:
         if not chosen:
             messagebox.showerror(
                 "No stations selected",
-                "Tick at least one station under 'Stations to record'.\n\n"
-                "Use 'Select all' to record everything.", parent=self.root)
+                "Tick at least one station in the list.", parent=self.root)
             return
         try:
             stations = [Station.from_dict(s, i) for i, s in enumerate(chosen)]
@@ -9726,10 +13210,15 @@ class RadioDatasetApp:
             detail = "\n".join(
                 f"  {lang}: {reason}" for lang, reason in sorted(unusable.items()))
             messagebox.showerror(
-                "No usable ASR gateway",
+                "No model is ready",
                 "At least one selected language has no callable model or "
-                f"fallback:\n\n{detail}\n\nAdd a valid fallback or configure the "
-                "required token on the Models tab.", parent=self.root)
+                f"fallback:\n\n{detail}\n\nAdd an API key on the Models page.",
+                parent=self.root)
+            return
+        problem = self._also_problem(args)
+        if problem:
+            messagebox.showerror("An extra model is not ready", problem,
+                                 parent=self.root)
             return
         for lang, blocked in sorted(fallback_warnings.items()):
             log(f"route {lang}: {blocked} unavailable; collection can use "
@@ -9745,7 +13234,9 @@ class RadioDatasetApp:
         self.stop_btn.configure(state="normal")
         self.run_status.set("preparing... (Stop cancels)")
         self.live_tree.delete(*self.live_tree.get_children())
-        self._set_busy(False, "recording")
+        self._set_busy(False, "Recording radio")
+        self.radio_view.set("live")
+        self._show_radio_view()
         self._thread(self._launch_engine, args, stations)
 
     def _launch_cancelled(self, where: str) -> bool:
@@ -9877,41 +13368,49 @@ class RadioDatasetApp:
         self.stop_btn.configure(state="disabled")
         self.run_status.set("not running")
         self.progress.configure(value=0)
-        self._set_busy(False, "idle")
+        self._set_busy(False)
         self.refresh_dataset()
 
     # -- transcripts ---------------------------------------------------
+    def _transcript_view(self, row: dict) -> tuple:
+        """(status text, its dot, {column: value}, tags) of one clip."""
+        models = int(row.get("n_models") or 0)
+        agreement = _finite(row.get("model_agreement"))
+        state = clip_state(row)
+        status = STATES[state]
+        if state == "check":
+            status = ("Maybe cut off" if row.get("transcript_issue") == "cut_off"
+                      else needs_check(row).capitalize())
+        elif state == "failed":
+            status = "Waiting" if row.get("status") == "pending" else "Failed"
+        elif state == "approved" and row.get("edited"):
+            status = "Corrected"
+        tags = {"excluded": ("dropped",), "empty": ("empty",),
+                "failed": ("empty",)}.get(state, ())
+        return status, self.dots[state], {
+            "time": str(row.get("recorded_at_utc") or "").replace(
+                "T", " ")[:16],
+            "station": row.get("station_name") or row.get("station_id", ""),
+            "lang": pretty_lang(row.get("asr_lang")) or "-",
+            "dur": fmt_mmss(row.get("duration_sec")),
+            "models": "1" if models < 2 else f"{models}" + (
+                f" ({agreement:.0%})" if agreement is not None else ""),
+            "text": transcript_line(row)}, tags
+
     def _add_transcript_row(self, row: dict, at_top=True):
-        text = (row.get("text") or "").strip()
-        flat = re.sub(r"\s+", " ", text)
-        stamp = str(row.get("recorded_at_utc") or "").replace("T", " ")
-        stamp = stamp.replace("Z", "")
-        tags = []
-        if not text:
-            tags.append("empty")
-        elif row.get("lang_match") is False:
-            tags.append("mismatch")
-        if row.get("edited") or row.get("lang_edited"):
-            tags.append("edited")
-        if row.get("keep") is False and text:
-            tags.append("dropped")
-        label = flat[:200] if text else "(no speech detected)"
-        if row.get("status") == "pending":
-            label = "(pending transcription - use Retry)"
-        elif row.get("status") != "ok":
-            label = f"(failed: {str(row.get('error') or '')[:80]})"
-        iid = self.tr_tree.insert(
-            "", 0 if at_top else "end",
-            values=(stamp, row.get("station_id", ""), row.get("country", ""),
-                    pretty_lang(row.get("asr_lang")) or "-",
-                    fmt_mmss(row.get("duration_sec")),
-                    row.get("n_chars", 0), label),
-            tags=tuple(tags))
+        status, dot, values, tags = self._transcript_view(row)
+        iid = self.tr_tree.insert("", 0 if at_top else "end", text=status,
+                                  image=dot, values=list(values.values()),
+                                  tags=tags)
         self.transcript_rows[iid] = row
         return iid
 
-    def reload_transcripts(self):
+    def reload_transcripts(self, show: str = ""):
+        """Apply the filters. `show` is the id of a clip to select."""
+        self._drop_search()
         rows = dedupe_rows(read_manifest(self.outdir / "metadata.jsonl"))
+        self.tr_language_combo.configure(values=["All languages"] + sorted(
+            {pretty_lang(r["asr_lang"]) for r in rows if r.get("asr_lang")}))
         needle = self.tr_filter.get().strip().lower()
         if needle:
             def hit(r):
@@ -9921,18 +13420,145 @@ class RadioDatasetApp:
                                  "asr_lang", "text")).lower()
                 return needle in blob
             rows = [r for r in rows if hit(r)]
+        wanted = TRANSCRIPT_VIEWS.get(self.tr_view.get())
+        if wanted:
+            rows = [r for r in rows if wanted(r)]
+        language = self.tr_language.get()
+        if language != "All languages":
+            rows = [r for r in rows
+                    if pretty_lang(r.get("asr_lang")) == language]
+        column, backwards = self.tr_sort
+        if column != "time":
+            order = list(STATES)
+            rows.sort(key={
+                "#0": lambda r: order.index(clip_state(r)),
+                "station": lambda r: str(r.get("station_name") or "").lower(),
+                "lang": lambda r: pretty_lang(r.get("asr_lang")) or "~",
+                "dur": lambda r: float(r.get("duration_sec") or 0),
+                "models": lambda r: (int(r.get("n_models") or 0),
+                                     -(_finite(r.get("model_agreement"))
+                                       or 0)),
+                "text": lambda r: str(r.get("text") or "").lower(),
+            }[column], reverse=backwards)
+        elif backwards:
+            rows.reverse()                    # the file is oldest first
+        self.tr_rows = rows
+        self.tr_page = next((n // PAGE_SIZE for n, r in enumerate(rows)
+                             if show and r.get("id") == show), 0)
+        self._fill_transcripts(show)
+
+    def _drop_search(self):
+        """A reload that is still waiting would undo what is shown now."""
+        if self.search_later:
+            self.root.after_cancel(self.search_later)
+            self.search_later = None
+
+    def _fill_transcripts(self, show: str = ""):
+        """Put one page of the filtered clips into the list."""
         self.clear_transcripts()
-        for r in rows[-1500:]:
-            self._add_transcript_row(r, at_top=True)
-        self.tr_count.set(f"{len(self.tr_tree.get_children())} shown")
+        total, start = len(self.tr_rows), self.tr_page * PAGE_SIZE
+        rows = self.tr_rows[start:start + PAGE_SIZE]
+        for row in rows:
+            iid = self._add_transcript_row(row, at_top=False)
+            if show and row.get("id") == show:
+                self.tr_tree.selection_set(iid)
+                self.tr_tree.see(iid)
+        self.tr_count.set(f"{start + 1:,} to {start + len(rows):,} of {total:,}"
+                          if rows else "No clips here")
+        for child in self.page_bar.winfo_children():
+            child.destroy()
+        last = max(0, (total - 1) // PAGE_SIZE)
+        if not last:
+            return
+        near = {0, last, *range(max(0, self.tr_page - 1),
+                                min(last, self.tr_page + 1) + 1)}
+        steps, before = [("\u2039", self.tr_page - 1)], -1
+        for n in sorted(near):
+            if n - before > 1:
+                steps.append(("\u2026", None))
+            steps.append((str(n + 1), n))
+            before = n
+        steps.append(("\u203a", self.tr_page + 1))
+        for text, page in steps:
+            if page is None:
+                self.ttk.Label(self.page_bar, text=text,
+                               style="Muted.TLabel").pack(side="left", padx=4)
+                continue
+            here = page == self.tr_page and text.isdigit()
+            self.ttk.Button(
+                self.page_bar, text=text,
+                style="PageOn.TButton" if here else "Page.TButton",
+                state="normal" if 0 <= page <= last else "disabled",
+                command=lambda p=page: self._turn_page(p)).pack(
+                side="left", padx=1)
+
+    def _turn_page(self, page: int):
+        self.tr_page = page
+        self._fill_transcripts()
+
+    def _sort_transcripts(self, column: str):
+        """Click a heading to sort by it, click again to turn it round."""
+        old, backwards = self.tr_sort
+        self.tr_sort = (column, not backwards if column == old
+                        else column in ("time", "dur", "models"))
+        for name in ("#0", *self.tr_tree["columns"]):
+            text = self.tr_tree.heading(name, "text").rstrip(" \u25b2\u25bc")
+            if name == column:
+                text += " \u25bc" if self.tr_sort[1] else " \u25b2"
+            self.tr_tree.heading(name, text=text)
+        self.reload_transcripts()
+
+    def _select_page(self):
+        self.tr_tree.selection_set(self.tr_tree.get_children())
+        return "break"
+
+    def bulk(self, action: str):
+        """Approve, exclude or include every selected clip."""
+        from tkinter import messagebox
+        chosen = [(iid, self.transcript_rows[iid])
+                  for iid in self.tr_tree.selection()
+                  if iid in self.transcript_rows]
+        if action == "approve":               # nothing to approve without text
+            chosen = [(iid, r) for iid, r in chosen if r.get("text")]
+        if not chosen:
+            messagebox.showinfo("Nothing selected", "Select one or more clips "
+                                "with a transcript first.", parent=self.root)
+            return
+        patches = {}
+        for _, row in chosen:
+            patch = {"reviewed": True}
+            if action != "approve":
+                patch["keep"] = action == "include" and bool(row.get("text"))
+                patch["note"] = "excluded by hand" if action == "exclude" else (
+                    "" if row.get("note") == "excluded by hand"
+                    else row.get("note", ""))
+            patches[row["id"]] = patch
+            row.update(patch)
+        update_manifest_rows(
+            self.outdir, patches,
+            lock=self.engine["state"].lock if self.engine else None)
+        for iid, row in chosen:
+            self._refresh_line(iid, row)
+        done = {"approve": "approved", "exclude": "excluded",
+                "include": "included"}[action]
+        self.edit_status.set(f"{len(chosen)} {done}")
+        log(f"{len(chosen)} clip(s) {done}")
+        self.refresh_dataset()
+
+    def _refresh_line(self, iid: str, row: dict):
+        status, dot, values, tags = self._transcript_view(row)
+        self.tr_tree.item(iid, text=status, image=dot, tags=tags,
+                          values=list(values.values()))
 
     def clear_transcripts(self):
         self.tr_tree.delete(*self.tr_tree.get_children())
         self.transcript_rows.clear()
-        self.tr_count.set("0 shown")
+        self.editing_iid = None
 
     def _show_transcript(self, _event=None):
         sel = self.tr_tree.selection()
+        self.bulk_button.configure(text="Bulk actions" + (
+            f" ({len(sel)})" if len(sel) > 1 else ""))
         if not sel:
             return
         row = self.transcript_rows.get(sel[0])
@@ -9949,19 +13575,21 @@ class RadioDatasetApp:
             flags.append("approved")
         if row.get("keep") is False:
             flags.append("EXCLUDED from the training export")
-        timing_status = str(row.get("word_timing_status") or "not recorded")
-        timed_words = int(row.get("n_words_timed") or 0)
-        self.detail_meta.set(
-            f"{row.get('station_name', row.get('station_id', '?'))} | "
-            f"{row.get('country', '?')} | declared "
-            f"{pretty_lang(row.get('station_language'))} | detected "
-            f"{pretty_lang(row.get('asr_lang')) or '-'} | "
-            f"{fmt_mmss(row.get('duration_sec'))} | "
-            f"{row.get('n_chars', 0)} chars | {timed_words} timed words "
-            f"({timing_status.replace('_', ' ')}) | "
-            f"{row.get('stt_backend', '?')}:"
-            f"{row.get('asr_model', '?')} | {row.get('audio_path', '')}"
-            + (f"  [{', '.join(flags)}]" if flags else ""))
+        problem = needs_check(row)
+        self.detail_title.set(
+            f"{row.get('station_name') or row.get('station_id', '?')}, "
+            f"{fmt_mmss(row.get('duration_sec'))}"
+            + (f"  -  {problem}" if problem else ""))
+        facts = [
+            row.get("country"), f"heard {pretty_lang(row.get('asr_lang'))}"
+            if row.get("asr_lang") else "",
+            row.get("stt_gateway") or row.get("asr_model"),
+            f"{int(row.get('n_words_timed') or 0)} timed words"
+            if row.get("n_words_timed") else "", row.get("note"),
+            *flags, row.get("audio_path")]
+        self.detail_meta.set("  |  ".join(str(f) for f in facts if f))
+        self.compare_btn.configure(
+            state="normal" if row.get("transcripts") else "disabled")
         self.detail_text.delete("1.0", "end")
         self.detail_text.insert("1.0", row.get("text") or "")
         self.detail_text.edit_modified(False)
@@ -10047,22 +13675,7 @@ class RadioDatasetApp:
             self.edit_status.set("clip not found in metadata.jsonl")
             log(f"could not update {row['id']}: not in the manifest")
             return
-        vals = list(self.tr_tree.item(iid, "values"))
-        text = (row.get("text") or "").strip()
-        vals[3] = pretty_lang(row.get("asr_lang")) or "-"
-        vals[5] = row.get("n_chars", 0)
-        vals[6] = re.sub(r"\s+", " ", text)[:200] or "(empty)"
-        tags = [t for t in self.tr_tree.item(iid, "tags")
-                if t not in ("empty", "edited", "dropped", "mismatch")]
-        if not text:
-            tags.append("empty")
-        elif row.get("lang_match") is False:
-            tags.append("mismatch")
-        if row.get("edited") or row.get("lang_edited"):
-            tags.append("edited")
-        if row.get("keep") is False:
-            tags.append("dropped")
-        self.tr_tree.item(iid, values=vals, tags=tuple(tags))
+        self._refresh_line(iid, row)
         self._set_lang_choice(row.get("asr_lang"))
         self.edit_status.set(note)
         log(f"{note}: {row['id']}")
@@ -10096,8 +13709,10 @@ class RadioDatasetApp:
             patch["text_original"] = old_text
         if not new_text:
             patch["note"] = "cleared by hand"
-        elif row.get("note", "").startswith("empty transcript"):
-            patch["note"] = ""
+        elif row.get("transcript_issue") or str(
+                row.get("note") or "").startswith("empty transcript"):
+            patch["note"] = ""              # a person has settled the doubt
+        patch["transcript_issue"] = ""
         self.detail_text.edit_modified(False)
         self.save_btn.configure(state="disabled")
         self._write_row_changes(iid, row, patch, "saved edited transcript")
@@ -10141,7 +13756,13 @@ class RadioDatasetApp:
         iid, row = self._edit_target()
         if not row:
             return
+        if str(self.save_btn.cget("state")) == "normal":
+            self.save_transcript()            # typed but not saved yet
         self._write_row_changes(iid, row, {"reviewed": True}, "approved")
+        following = self.tr_tree.next(iid)
+        if following:
+            self.tr_tree.selection_set(following)
+            self.tr_tree.see(following)
 
     def set_keep(self, keep: bool):
         iid, row = self._edit_target()
@@ -10186,7 +13807,8 @@ class RadioDatasetApp:
         if retryable:
             warning = (f"\n{retryable} of these are retryable. Most failures "
                        f"are gateway timeouts, not bad audio, so "
-                       f"'Label failed / empty clips' usually recovers them.\n")
+                       f"'Fix failed, empty and cut-off clips' on the Dataset "
+                       f"page usually recovers them.\n")
         if not messagebox.askyesno(
                 "Remove these rows from the dataset?",
                 f"{preview['count']} row(s) have no usable transcript:\n\n"
@@ -10257,42 +13879,50 @@ class RadioDatasetApp:
     # -- dataset -------------------------------------------------------
     def refresh_dataset(self):
         rows = dedupe_rows(read_manifest(self.outdir / "metadata.jsonl"))
-        self.ds_tree.delete(*self.ds_tree.get_children())
-        if not rows:
-            self.ds_summary.set(f"no clips yet in {self.outdir}")
-            return
-        total = sum(float(r.get("duration_sec") or 0) for r in rows)
-        kept = [r for r in rows if r.get("keep")]
-        kept_s = sum(float(r.get("duration_sec") or 0) for r in kept)
-        empty = sum(1 for r in rows
-                    if r.get("status") == "ok" and not r.get("text"))
-        pending = sum(1 for r in rows if r.get("status") == "pending")
-        failed = sum(1 for r in rows if r.get("status") not in ("ok", "pending"))
-        timed = sum(1 for r in rows if r.get("words_json"))
+        self.any_clips = bool(rows)
+        states = [clip_state(r) for r in rows]
+        self.nb.badge("transcripts", states.count("check"))
+        usable = [r for r in rows if r.get("keep") and r.get("text")]
+
+        def length(some):
+            return fmt_time(sum(float(r.get("duration_sec") or 0)
+                                for r in some))
+
+        for key, value in (
+                ("clips", f"{len(rows):,}"), ("audio", length(rows)),
+                ("usable", length(usable)),
+                ("check", f"{states.count('check'):,}"),
+                ("empty", f"{states.count('empty'):,}"),
+                ("failed", f"{states.count('failed'):,}")):
+            self.ds_tiles[key].set(value)
         self.ds_summary.set(
-            f"{len(rows)} clips | {fmt_hms(total)} audio | usable "
-            f"{len(kept)} clips / {fmt_hms(kept_s)} | timed {timed} | "
-            f"pending {pending} | no speech {empty} | failed {failed} | "
-            f"{self.outdir}\nlanguage " + balance_line(rows, "station_language")
-            + "\nregion   " + balance_line(rows, "region"))
-        for key, title in (("station_language", "Language"),
-                           ("region", "Region"), ("country", "Country"),
-                           ("category", "Category"), ("station_id", "Station")):
-            verdict = balance_line(rows, key) if key != "station_id" else ""
-            self.ds_tree.insert("", "end", tags=("head",), values=(
-                title, verdict, "", "", "", "", "", "", "", "", "", ""))
-            groups = _agg(rows, key)
-            even = 100 / len(groups) if groups else 0
-            for g in groups:
-                share = g["share_pct"]
-                # flag classes well away from an even split
-                tag = ("" if not even or 0.7 * even <= share <= 1.3 * even
-                       else ("under" if share < even else "over"))
-                self.ds_tree.insert("", "end", tags=(tag,) if tag else (), values=(
-                    "", g[key], g["segments"], g["audio_hms"], g["usable_hms"],
-                    f"{share:.1f}%", g["parity_need_hms"], g["labelled"],
-                    g["empty"], g["failed"], f"{g['label_rate']:.2f}",
-                    g["asr_langs_detected"]))
+            f"Saved in {self.outdir.resolve()}. \"Still needed\" is the usable "
+            "audio that would bring a group level with the largest one."
+            if rows else f"No clips yet. They will be saved in {self.outdir}")
+
+        name = self.ds_group.get()
+        key = DATASET_GROUPS[name]
+        groups = _agg(rows, key)
+        bars = self._shares(rows, key, 8)
+        count = sum(1 for g in groups if g["usable_hours"] > 0)
+        even = (sum(sec for _, sec, _, _ in bars) / count if count > 1 else 0)
+        self.ds_chart.ranking(bars, even, fit=True)
+        self.ds_verdict.set(
+            f"Usable audio by {name.lower()}"
+            + (f": {balance_report(rows, key)['verdict']}" if count > 1
+               else ""))
+        self.ds_tree.delete(*self.ds_tree.get_children())
+        for g in groups:
+            # mark groups that have clearly less than an even share
+            low = count > 1 and g["usable_hours"] * 3600 < 0.7 * even
+            self.ds_tree.insert(
+                "", "end", tags=("under",) if low else (), values=(
+                    group_name(g[key]), f"{g['segments']:,}", g["audio_hms"],
+                    g["usable_hms"], f"{g['share_pct']:.0f}%",
+                    g["parity_need_hms"], g["labelled"], g["empty"],
+                    g["failed"], g["asr_langs_detected"]))
+        if rows:
+            self._show_board(rows)
 
     def rebuild_exports(self):
         if self.busy:
@@ -10348,8 +13978,8 @@ class RadioDatasetApp:
             messagebox.showinfo(
                 "Nothing to clean",
                 "No audio matches those classes, so nothing was deleted.\n\n"
-                "Failed clips are worth a 'Label failed / empty clips' retry "
-                "before deleting them.", parent=self.root)
+                "Failed clips are worth another try with 'Fix failed, empty and "
+                "cut-off clips' before deleting them.", parent=self.root)
             return
         counts = "\n".join(
             f"  {CLEANUP_LABELS[name]}: {preview['counts'][name]}"
@@ -10399,21 +14029,18 @@ class RadioDatasetApp:
         self._thread(work)
 
     def run_retry(self):
-        if self.busy or self.engine:
+        if self.busy or self.engine or self.launching:
             return
-        self._set_busy(True, "re-labelling failed clips...")
-
-        def work():
-            args = self._collect_args()
-            args.retry_empty = True
-            args.retry_pending = True
-            try:
-                cmd_retry(args)
-            except Exception as exc:                        # noqa: BLE001
-                log(f"retry failed: {exc!r}")
-            self.post(lambda: (self.refresh_dataset(), self._set_busy(False)))
-
-        self._thread(work)
+        args = self._collect_args("retry")
+        args.retry_empty = True
+        args.retry_pending = True
+        problem = chain_unusable_reason(args)
+        if problem:
+            from tkinter import messagebox
+            messagebox.showinfo("No model is ready", "Add an API key on the "
+                                "Models page first.", parent=self.root)
+            return
+        self._background("Fixing clips", cmd_retry, args)
 
     def open_outdir(self):
         self.outdir.mkdir(parents=True, exist_ok=True)
@@ -10425,7 +14052,7 @@ class RadioDatasetApp:
         if not path.exists():
             messagebox.showinfo("Not there yet",
                                 f"{name} does not exist yet.\nCollect some "
-                                f"clips, or press 'Rebuild Excel + CSVs'.",
+                                f"clips, or press 'Export now'.",
                                 parent=self.root)
             return
         self._open_path(path)
@@ -10444,7 +14071,9 @@ class RadioDatasetApp:
 
     def _clear_log(self):
         self.log_lines.clear()
+        self.log_text.configure(state="normal")
         self.log_text.delete("1.0", "end")
+        self.log_text.configure(state="disabled")
 
     # -- periodic refresh ----------------------------------------------
     def _tick(self):
@@ -10488,9 +14117,11 @@ class RadioDatasetApp:
         chunk = []
         while self.log_lines:
             chunk.append(self.log_lines.popleft())
+        self.log_text.configure(state="normal")
         self.log_text.insert("end", "\n".join(chunk) + "\n")
         if int(self.log_text.index("end-1c").split(".")[0]) > 4000:
             self.log_text.delete("1.0", "1500.0")
+        self.log_text.configure(state="disabled")
         self.log_text.see("end")
 
     def _pump_engine(self):
@@ -10512,12 +14143,11 @@ class RadioDatasetApp:
 
         target = eng["target"]
         rate = recorded / elapsed if elapsed > 0 else 0
-        self.stat_vars["audio"].set(fmt_hms(recorded))
-        self.stat_vars["labelled"].set(fmt_hms(labelled_s))
+        self.stat_vars["audio"].set(fmt_time(recorded))
+        self.stat_vars["labelled"].set(fmt_time(labelled_s))
         self.stat_vars["clips"].set(str(n_clips))
-        self.stat_vars["rate"].set(f"{rate:.1f}x realtime")
-        self.stat_vars["queue"].set(f"{eng['queue'].qsize()} "
-                                    f"({inflight} in progress)")
+        self.stat_vars["rate"].set(f"{rate:.1f}x real time")
+        self.stat_vars["queue"].set(str(eng["queue"].qsize() + inflight))
         self.stat_vars["empty"].set(str(n_empty))
         self.stat_vars["failed"].set(str(n_failed))
         self.stat_vars["disk"].set(f"{mib:,.0f} MiB")
@@ -10528,14 +14158,15 @@ class RadioDatasetApp:
             pct = min(100.0, 100 * recorded / target)
             self.progress.configure(mode="determinate", value=pct)
             left = (target - recorded) / rate if rate > 0 and recorded < target else 0
-            self.stat_vars["eta"].set(fmt_hms(left) if left > 0 else "-")
+            self.stat_vars["eta"].set(fmt_time(left) if left > 0 else "-")
             if not eng["draining"]:
-                self.run_status.set(f"recording - {pct:.1f}% of target")
+                self.run_status.set(f"{pct:.0f}% of the target")
+                self.header_status.set(f"Recording radio, {pct:.0f}%")
 
         for st in eng["stations"]:
             s = status.get(st.id, {})
             phase = s.get("phase", "starting")
-            vals = (st.id, st.language, st.country_code or "-", phase,
+            vals = (st.name or st.id, st.language, st.country_code or "-", phase,
                     str(s.get("detail", ""))[:34], s.get("clips", 0),
                     s.get("labelled", 0),
                     pretty_lang(s.get("last_lang", "")) or "-")
@@ -10549,16 +14180,26 @@ class RadioDatasetApp:
                                       tags=tag)
 
         if new_rows:
-            for row in new_rows:
-                self._add_transcript_row(row, at_top=True)
-            for extra in self.tr_tree.get_children()[1500:]:
-                self.tr_tree.delete(extra)
-                self.transcript_rows.pop(extra, None)
-            self.tr_count.set(f"{len(self.tr_tree.get_children())} shown")
-            if self.autoscroll.get():
+            # new clips appear on top of an unfiltered first page; any other
+            # view stays as it is while somebody works in it
+            if (self.nb.current == "transcripts" and self.tr_page == 0
+                    and self.tr_sort == ("time", True)
+                    and self.tr_view.get() == "All clips"
+                    and self.tr_language.get() == "All languages"
+                    and not self.tr_filter.get().strip()):
+                at_top = self.tr_tree.yview()[0] == 0
+                for row in new_rows:
+                    self.tr_rows.insert(0, row)
+                    self._add_transcript_row(row, at_top=True)
                 kids = self.tr_tree.get_children()
-                if kids:
+                for extra in kids[PAGE_SIZE:]:
+                    if extra not in self.tr_tree.selection():
+                        self.tr_tree.delete(extra)
+                        self.transcript_rows.pop(extra, None)
+                if at_top and kids:
                     self.tr_tree.see(kids[0])
+                self.tr_count.set(f"1 to {min(len(kids), PAGE_SIZE):,} of "
+                                  f"{len(self.tr_rows):,}")
 
         if (not eng["draining"] and state.stop.is_set()):
             self.stop_collection()
@@ -10593,11 +14234,22 @@ class RadioDatasetApp:
             else:
                 self.run_status.set("finishing queued transcripts, then closing...")
             return
+        if "train" in self.jobs and not messagebox.askyesno(
+                "Training is running",
+                "Closing stops it. You can continue it later from the last "
+                "saved point.\n\nClose anyway?", parent=self.root):
+            return
+        if self.mic and not messagebox.askyesno(
+                "Recording your voice", "This take has not been saved yet.\n\n"
+                "Close and lose it?", parent=self.root):
+            return
         self._shutdown()
 
     def _shutdown(self):
         """Stop the refresh loop before tearing the window down."""
         self._closing = True
+        self._stop_everything()
+        self._drop_search()
         pending = getattr(self, "_tick_id", None)
         if pending is not None:
             try:
@@ -10610,13 +14262,613 @@ class RadioDatasetApp:
     def run(self):
         self.root.mainloop()
 
+    # -- own voice -----------------------------------------------------
+    def _voice_shown(self):
+        if not self.mics:
+            self.find_mics()
+        self.refresh_voice()
+
+    def find_mics(self):
+        self.mic_status.set("Looking for microphones...")
+
+        def work():
+            found = list_microphones(self.base_args.ffmpeg)
+
+            def show():
+                self.mics = found
+                self.mic_combo.configure(values=[name for _, name in found])
+                if found and self.voice_mic.get() not in [n for _, n in found]:
+                    self.voice_mic.set(found[0][1])
+                self.mic_status.set(
+                    "Press Record and speak normally." if found else
+                    "No microphone was found. Plug one in, allow access to it "
+                    "in the system settings, then press Look again.")
+            self.post(show)
+
+        self._thread(work)
+
+    def _own_audio_blocked(self) -> bool:
+        """Say why own audio cannot be added right now."""
+        from tkinter import messagebox
+        if self.engine or self.launching:
+            messagebox.showinfo(
+                "Radio is being recorded",
+                "Stop the radio recording first. Both write to the same "
+                "dataset.", parent=self.root)
+            return True
+        if self.busy:
+            messagebox.showinfo("One moment", f"{self.header_status.get()}\n\n"
+                                "Try again when this has finished.",
+                                parent=self.root)
+            return True
+        return False
+
+    def toggle_mic(self):
+        if self.mic:
+            self._finish_take()
+        elif not self._own_audio_blocked():
+            device = dict((n, v) for v, n in self.mics).get(
+                self.voice_mic.get(), "")
+            try:
+                self.mic = MicRecorder(self.base_args.ffmpeg, device)
+            except (OSError, RuntimeError) as exc:
+                self.mic_status.set(f"Cannot record: {exc}")
+                return
+            self._set_busy(True, "Recording your voice")
+            self.mic_btn.configure(text="Stop and transcribe")
+            self.mic_status.set("Recording. Press the button again when you "
+                                "are done.")
+            self._mic_tick()
+
+    def _mic_tick(self):
+        mic = self.mic
+        if not mic or self._closing:
+            return
+        self.mic_time.set(fmt_mmss(mic.seconds))
+        # a square root makes quiet speech visible without clipping loud speech
+        self.mic_level.configure(value=min(100, (mic.level / 9000) ** 0.5 * 100))
+        if not mic.running:
+            self._finish_take()
+            return
+        if mic.seconds > 3 and max(frame_levels(
+                bytes(mic.pcm[-3 * BYTES_PER_SEC:])), default=0) < SILENCE_RMS:
+            self.mic_status.set("Nothing can be heard. Is the right microphone "
+                                "selected and switched on?")
+        else:
+            self.mic_status.set("Recording. Press the button again when you "
+                                "are done.")
+        self.root.after(100, self._mic_tick)
+
+    def _finish_take(self):
+        mic, self.mic = self.mic, None
+        pcm = mic.stop()
+        self.mic_btn.configure(text="Record")
+        self.mic_level.configure(value=0)
+        self._set_busy(False)
+        if len(pcm) < BYTES_PER_SEC // 2:
+            self.mic_status.set("Nothing was recorded. "
+                                + (mic.error or "Speak for at least a second."))
+            return
+        self._add_own([(lambda: pcm, "microphone", "")])
+
+    def import_audio(self):
+        from tkinter import filedialog
+        if self._own_audio_blocked():
+            return
+        names = filedialog.askopenfilenames(
+            parent=self.root, title="Import audio or video files",
+            filetypes=[("Audio and video",
+                        " ".join(f"*{x}" for x in AUDIO_FILE_TYPES)),
+                       ("All files", "*.*")])
+        if names:
+            ffmpeg = self.base_args.ffmpeg
+            self._add_own([
+                (lambda p=Path(n): decode_audio_file(p, ffmpeg), "file",
+                 Path(n).name) for n in names])
+
+    def _add_own(self, takes):
+        """Save and transcribe takes in the background: (load, source, name)."""
+        language = self.voice_lang.get().strip()
+        station = own_station(self.voice_name.get(),
+                              "unknown" if language in ("", AUTO_LANGUAGE)
+                              else language)
+        args = self._collect_args("record")
+        problem = chain_unusable_reason(args, station)
+        args.transcribe = not problem
+        if not problem:
+            problem = self._also_problem(args)
+            if problem:
+                args._also_profiles = []
+        if problem:
+            log(f"own recording: {problem}")
+        self._set_busy(True, "Transcribing your audio")
+        self.mic_status.set("Transcribing..." if args.transcribe else
+                            "Saving. No model is ready, so it will not be "
+                            "transcribed yet.")
+
+        def work():
+            added, failures = [], []
+            for load, source, name in takes:
+                try:
+                    added += add_own_audio(
+                        args, load(), station, source, name,
+                        on_row=lambda row: self.post(self.refresh_voice))
+                except Exception as exc:                    # noqa: BLE001
+                    failures.append(f"{name or 'recording'}: {exc}")
+                    log(f"could not add {name or 'the recording'}: {exc}")
+            self._export_quietly()
+
+            def finish():
+                self._set_busy(False)
+                self.refresh_dataset()
+                self.reload_transcripts()
+                self.refresh_voice()
+                said = sum(bool(r.get("text")) for r in added)
+                self.mic_status.set(
+                    failures[0][:200] if failures else
+                    "Saved. Add an API key on the Models page, then press "
+                    "\"Fix failed, empty and cut-off clips\" on the Dataset "
+                    "page." if not args.transcribe else
+                    f"Done: {said} of {len(added)} clip(s) have a transcript."
+                    if added else "Nothing was added.")
+            self.post(finish)
+
+        self._thread(work)
+
+    def _export_quietly(self):
+        try:
+            write_exports(self.outdir, [Station.from_dict(s, i) for i, s
+                                        in enumerate(self.stations)],
+                          quiet=True)
+        except Exception as exc:                            # noqa: BLE001
+            log(f"export failed: {exc!r}")
+
+    def refresh_voice(self):
+        rows = [r for r in dedupe_rows(
+            read_manifest(self.outdir / "metadata.jsonl")) if is_own_voice(r)]
+        tree = self.voice_tree
+        tree.delete(*tree.get_children())
+        for row in reversed(rows[-500:]):
+            tree.insert("", "end", iid=row["id"], values=(
+                str(row.get("recorded_at_utc") or "").replace("T", " ")[:16],
+                row.get("station_name", ""),
+                pretty_lang(row.get("asr_lang")
+                            or row.get("station_language")) or "-",
+                fmt_mmss(row.get("duration_sec")), transcript_line(row)))
+
+    # -- more than one model -------------------------------------------
+    def _refresh_also_menu(self):
+        """One tick per model, in the menu under "Ask more models"."""
+        for profile in self.profiles:
+            self.also_vars.setdefault(profile["id"],
+                                      self.tk.BooleanVar(value=False))
+        self.also_menu.delete(0, "end")
+        active = self._active_profile()
+        for profile in self.profiles:
+            if active and profile["id"] == active["id"]:
+                self.also_vars[profile["id"]].set(False)
+                continue
+            ready = self._ready(profile)
+            if not ready:
+                self.also_vars[profile["id"]].set(False)
+            self.also_menu.add_checkbutton(
+                label=profile["label"] + ("" if ready else "  (needs a key)"),
+                variable=self.also_vars[profile["id"]],
+                state="normal" if ready else "disabled",
+                command=self._show_also)
+        self._show_also()
+
+    def _also_chosen(self) -> list:
+        return [p for p in self.profiles
+                if p["id"] in self.also_vars and self.also_vars[p["id"]].get()]
+
+    def _show_also(self):
+        names = [p["label"] for p in self._also_chosen()]
+        self.also_button.configure(
+            text=" + ".join(names) if len(names) in (1, 2)
+            else f"{len(names)} models" if names else "None")
+
+    def _also_problem(self, args) -> str:
+        for name, eff in also_args(args):
+            reason = gateway_unusable_reason(eff)
+            if reason:
+                return f"{name}: {reason}"
+        return ""
+
+    def ask_more_models(self):
+        """Send clips that are already in the dataset to more models."""
+        from tkinter import messagebox
+        if self.busy or self.engine or self.launching:
+            messagebox.showinfo("One moment", "Wait until the current work has "
+                                "finished.", parent=self.root)
+            return
+        chosen = {self.transcript_rows[i]["id"]
+                  for i in self.tr_tree.selection()
+                  if i in self.transcript_rows} \
+            if self.nb.current == "transcripts" else set()
+        dialog = MoreModelsDialog(self.root, self.look, [
+            (p, self._ready(p)) for p in self.profiles], len(chosen))
+        if not dialog.result:
+            return
+        args = self._collect_args("multi")
+        args._also_profiles = copy.deepcopy(dialog.result["models"])
+        args.sample = dialog.result["sample"]
+        args._only_ids = chosen
+        plan = multi_plan(args, self.outdir)
+        if not plan:
+            messagebox.showinfo("Nothing to do", "Every clip already has an "
+                                "answer from these models.", parent=self.root)
+            return
+        hours = sum(float(row.get("duration_sec") or 0) * len(extras)
+                    for row, _, extras in plan)
+        if not messagebox.askokcancel(
+                "Ask more models",
+                f"{len(plan):,} clips, {fmt_time(hours)} of audio in total, will "
+                "be sent to:\n\n" + "\n".join(
+                    f"  {p['label']}" for p in dialog.result["models"])
+                + "\n\nThese services may charge for it.", parent=self.root):
+            return
+        self._background("Asking more models", cmd_multi, args)
+
+    def _background(self, message, command, args):
+        """Run a command-line command without freezing the window."""
+        self._set_busy(True, message)
+
+        def work():
+            try:
+                command(args)
+            except (Exception, SystemExit) as exc:          # noqa: BLE001
+                log(f"{message.lower()} failed: {exc}")
+
+            def finish():
+                self._set_busy(False)
+                self.refresh_dataset()
+                self.reload_transcripts()
+            self.post(finish)
+
+        self._thread(work)
+
+    def compare_models(self):
+        iid, row = self._edit_target()
+        if not row or not row.get("transcripts"):
+            return
+        chosen = CompareDialog(self.root, self.look, row).result
+        if not chosen:
+            return
+        text = chosen.get("text") or ""
+        self.detail_text.delete("1.0", "end")
+        self.detail_text.insert("1.0", text)
+        self.detail_text.edit_modified(False)
+        self._write_row_changes(iid, row, {
+            "text": text, "n_chars": len(text), "n_words": len(text.split()),
+            "asr_model": chosen.get("model", ""),
+            "stt_gateway": chosen.get("gateway", ""),
+            "stt_backend": chosen.get("backend", ""),
+            "stt_endpoint": chosen.get("endpoint", ""),
+            "words_json": "", "n_words_timed": 0,
+            "keep": bool(text), "reviewed": True, "transcript_issue": "",
+        }, f"using {chosen.get('gateway') or chosen.get('model')}")
+
+    # -- train ---------------------------------------------------------
+    def _training_folder(self) -> Path:
+        return self.outdir / "training" / self.train_kind.get()
+
+    def _train_voices(self) -> dict:
+        rows = dedupe_rows(read_manifest(self.outdir / "metadata.jsonl"))
+        return {str(r.get("station_name")): r["station_id"] for r in rows
+                if is_own_voice(r) and r.get("station_id")}
+
+    def refresh_train(self):
+        """Count, in the background, what the chosen model could learn from."""
+        kind = self.train_kind.get()
+        if kind == "tts":
+            voices = self._train_voices()
+            self.train_voice_combo.configure(values=list(voices))
+            if self.train_voice.get() not in voices:
+                self.train_voice.set(next(iter(voices), ""))
+            voice = voices.get(self.train_voice.get(), "")
+            self.train_language_combo.pack_forget()
+            self.voice_box.pack(anchor="w", pady=(self.look.px(6), 0),
+                                before=self.train_start_label)
+            self.train_base_combo.configure(state="disabled")
+        else:
+            voice = ""
+            self.voice_box.pack_forget()
+            self.train_language_combo.pack(
+                anchor="w", pady=(self.look.px(6), 0),
+                before=self.train_start_label)
+            self.train_base_combo.configure(state="readonly")
+        self._update_train_hint()
+        checked = self.train_checked.get()
+        chosen = self.train_language.get()
+        languages = [] if chosen == "All languages" else [chosen]
+        self.train_summary.set("Counting...")
+        self.train_ticket = ticket = object()
+
+        def work():
+            rows = dedupe_rows(read_manifest(self.outdir / "metadata.jsonl"))
+            found = sorted({pretty_lang(training_language(r)) for r in rows
+                            if training_language(r)})
+            plan = plan_training(rows, self.outdir, kind, checked, languages,
+                                 voice)
+
+            def show():
+                if self.train_ticket is not ticket:
+                    return                    # an older count, already outdated
+                self.train_plan = plan
+                self.train_language_combo.configure(
+                    values=["All languages"] + found)
+                self._show_train_plan(kind, bool(rows))
+            self.post(show)
+
+        self._thread(work)
+
+    def _show_train_plan(self, kind, any_rows):
+        pieces, skipped = self.train_plan
+        seconds = sum(p["end"] - p["start"] for p in pieces)
+        lines = [f"{len(pieces):,} clips, {fmt_time(seconds)} of speech."]
+        if not any_rows:
+            lines = ["The dataset is empty. Record or import something first."]
+        elif kind == "tts" and not pieces:
+            lines = ["A voice needs recordings of your own. Make them on the "
+                     "My voice page; radio clips are never used for this."]
+        elif pieces:
+            advice = training_advice(kind, seconds)
+            if advice:
+                lines.append(advice[0].upper() + advice[1:] + ".")
+        if skipped:
+            lines.append("Left out: " + ", ".join(
+                f"{count:,} {reason}" for reason, count in
+                sorted(skipped.items(), key=lambda x: -x[1])) + ".")
+        self.train_summary.set("\n".join(lines))
+        self._update_use_button()
+
+    def _update_train_hint(self):
+        kind = self.train_kind.get()
+        if self.train_scratch.get():
+            self.train_hint.set(
+                "Your own weights, learned only from your clips. "
+                + ("Expect to need hundreds of hours before it understands "
+                   "speech well." if kind == "stt" else
+                   "Expect to need many hours of one voice."))
+        elif kind == "stt":
+            self.train_hint.set(
+                STT_BASES.get(self.train_base.get(), ("", ""))[1])
+        else:
+            self.train_hint.set(
+                "Uses SpeechT5, which learned English. Other languages are "
+                "experimental; the folder also works with Piper, which is "
+                "better at them.")
+
+    def _update_use_button(self):
+        kind = self.train_kind.get()
+        done = (self._training_folder() / "my-model" / "config.json").exists()
+        running = "serve" in self.jobs
+        self.use_btn.configure(
+            text="Stop my model" if running else
+            "Use my model" if kind == "stt" else "Say something...",
+            state="normal" if running or done else "disabled")
+
+    def prepare_training(self, then=None):
+        from tkinter import messagebox
+        if self.busy or "train" in self.jobs:
+            return
+        kind, folder = self.train_kind.get(), self._training_folder()
+        pieces = self.train_plan[0]
+        if len(pieces) < 3:
+            messagebox.showinfo("Not enough clips",
+                                self.train_summary.get(), parent=self.root)
+            return
+        if kind == "tts" and not self.voice_ok.get():
+            messagebox.showinfo("Whose voice is it?", VOICE_NOTICE
+                                + "\n\nTick the box to confirm.",
+                                parent=self.root)
+            return
+        azure = self.train_azure.get()
+        self._set_busy(True, "Making the training folder")
+
+        def work():
+            try:
+                summary = write_training_folder(
+                    self.outdir, folder, kind, pieces, azure,
+                    on_step=lambda n, total: n % 25 == 0 and self.post(
+                        lambda: self.train_state.set(
+                            f"Writing clip {n:,} of {total:,}")))
+                error = ""
+            except (OSError, RuntimeError) as exc:
+                summary, error = None, str(exc)
+
+            def finish():
+                self._set_busy(False)
+                if error:
+                    self.train_state.set("Could not make the folder")
+                    self._train_print(error + "\n")
+                    return
+                self.train_state.set("The folder is ready")
+                self._train_print(
+                    f"{summary['clips']} clips in {folder}\n" + "".join(
+                        f"  {name}: {count}\n" for name, count
+                        in summary["splits"].items()) + "".join(
+                        f"  {name}\n" for name in summary["azure"]))
+                self._update_use_button()
+                if then:
+                    then()
+            self.post(finish)
+
+        self._thread(work)
+
+    def start_training(self):
+        """Continue an interrupted training, or make a new folder and start."""
+        from tkinter import messagebox
+        if self.busy or "train" in self.jobs:
+            return
+        folder = self._training_folder()
+        unfinished = ((folder / "my-model" / "checkpoints").is_dir()
+                      and not (folder / "my-model" / "config.json").exists())
+        if unfinished:
+            answer = messagebox.askyesnocancel(
+                "Continue training?",
+                "An earlier training was interrupted.\n\nYes: continue it.\n"
+                "No: start again with the clips you have now.",
+                parent=self.root)
+            if answer is None:
+                return
+            if answer:
+                self._run_training()
+                return
+        self.prepare_training(then=self._run_training)
+
+    def _run_training(self):
+        options = []
+        if self.train_kind.get() == "stt":
+            options += ["--base", STT_BASES[self.train_base.get()][0]]
+        if self.train_scratch.get():
+            options.append("--from-scratch")
+        self.train_btn.configure(state="disabled")
+        self.train_stop.configure(state="normal")
+        self.train_state.set("Training")
+
+        def finished(code):
+            self.train_btn.configure(state="normal")
+            self.train_stop.configure(state="disabled")
+            self.train_state.set(
+                "Finished: your model is ready" if code == 0 else
+                "Stopped. Start training again to continue."
+                if code is None else "Training failed, see below")
+            self._update_use_button()
+
+        if not self._start_job("train", "train.py", options, finished):
+            finished(1)
+
+    def _start_job(self, name, script, options, finished) -> bool:
+        """Run a script of the training folder and show what it prints."""
+        try:
+            command = training_command(self._training_folder(), script, options)
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=outside_env(PYTHONIOENCODING="utf-8",
+                                PYTHONUNBUFFERED="1"),
+                **({} if sys.platform.startswith("win")
+                   else {"start_new_session": True}), **HIDDEN)
+        except (OSError, RuntimeError) as exc:
+            self._train_print(f"{exc}\n")
+            return False
+        self.jobs[name] = process
+
+        def read():
+            # progress bars redraw one line with \r, so read pieces, not lines
+            decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+            while True:
+                piece = os.read(process.stdout.fileno(), 4096)
+                if not piece:
+                    break
+                self.post(lambda t=decode(piece): self._train_print(t))
+            code = process.wait()
+            process.stdout.close()
+
+            def done():
+                stopped = self.jobs.pop(name, None) is None
+                finished(None if stopped else code)
+            self.post(done)
+
+        self._thread(read)
+        return True
+
+    def _stop_job(self, name):
+        process = self.jobs.pop(name, None)
+        if not process:
+            return
+        try:
+            if sys.platform.startswith("win"):
+                subprocess.run(["taskkill", "/F", "/T", "/PID",
+                                str(process.pid)], capture_output=True, **HIDDEN)
+            else:
+                os.killpg(process.pid, signal.SIGTERM)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"could not stop {name}: {exc}")
+
+    def _train_print(self, text):
+        box = self.train_log
+        box.configure(state="normal")
+        for n, part in enumerate(re.split("(\r\n|\n|\r)", text)):
+            if part == "\r":
+                self.train_return = True        # next text replaces the line
+            elif part in ("\n", "\r\n"):
+                self.train_return = False
+                box.insert("end", "\n")
+            elif part:
+                if getattr(self, "train_return", False):
+                    box.delete("end-1c linestart", "end-1c")
+                    self.train_return = False
+                box.insert("end", part)
+        if int(box.index("end-1c").split(".")[0]) > 3000:
+            box.delete("1.0", "1000.0")
+        box.see("end")
+        box.configure(state="disabled")
+
+    def use_my_model(self):
+        from tkinter import filedialog, simpledialog
+        if "serve" in self.jobs:
+            self._stop_job("serve")
+            return
+        if self.train_kind.get() == "tts":
+            text = simpledialog.askstring(
+                "Say something", "What should your voice say?",
+                parent=self.root)
+            if not text:
+                return
+            target = filedialog.asksaveasfilename(
+                parent=self.root, defaultextension=".wav",
+                initialfile="speech.wav", filetypes=[("WAV audio", "*.wav")])
+            if not target:
+                return
+            self.train_state.set("Speaking...")
+
+            def spoken(code):
+                self.train_state.set("Saved" if code == 0 else
+                                     "That did not work, see below")
+                self._update_use_button()
+                if code == 0:
+                    self._open_path(Path(target))
+            self._start_job("speak", "use.py",
+                            ["--out", target, "--", text], spoken)
+            return
+
+        add_my_model(self.models_path)
+        self.reload_profiles()
+
+        def closed(_code):
+            self.train_state.set("Your model has stopped")
+            self._update_use_button()
+
+        if self._start_job("serve", "use.py", [], closed):
+            self.train_state.set("Your model is running. Choose \"My trained "
+                                 "model\" on the Radio page.")
+            self._update_use_button()
+
+    def open_training_folder(self):
+        folder = self._training_folder()
+        if folder.is_dir():
+            self._open_path(folder)
+        else:
+            self.train_state.set("There is no folder yet")
+
+    def _stop_everything(self):
+        """Leave no microphone, server or training behind when closing."""
+        if self.mic:
+            self.mic.stop()
+            self.mic = None
+        for name in list(self.jobs):
+            self._stop_job(name)
+
 
 def cmd_gui(args) -> int:
     try:
         import tkinter                                      # noqa: F401
     except ImportError:
-        log("tkinter is not available in this Python build; "
-            "use the command line instead (see `guide`)")
+        log("the window needs tkinter, which this Python does not have. On "
+            "Debian or Ubuntu run: sudo apt install python3-tk. Everything "
+            "also works from the command line, see `guide`")
         return 2
     RadioDatasetApp(args).run()
     return 0
@@ -10706,6 +14958,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="discard truncated clips shorter than this")
     sp.add_argument("--silence-rms", type=int, default=120,
                     help="drop clips quieter than this RMS (0 = keep everything)")
+    sp.add_argument("--pause-wait", type=float, default=6.0,
+                    help="keep a clip running up to this many extra seconds "
+                         "until the speaker pauses, so sentences are not cut "
+                         "in half (0 = stop exactly on time)")
     sp.add_argument("--stall-grace", type=float, default=45.0,
                     help="extra seconds before a stream counts as stalled")
     sp.add_argument("--max-stream-failures", type=int, default=8)
@@ -10736,6 +14992,96 @@ def build_parser() -> argparse.ArgumentParser:
                     help="also label status=pending clips left by interruption, "
                          "adopt, or merge")
     sp.set_defaults(func=cmd_retry)
+
+    sp = common(sub.add_parser(
+        "multi", help="send clips you already have to more models (--also) "
+                      "and measure how well they agree"))
+    sp.add_argument("--sample", type=int, default=0,
+                    help="only this many randomly chosen clips (0 = all)")
+    sp.add_argument("--seed", type=int, default=0,
+                    help="sampling seed, for a repeatable selection")
+    sp.add_argument("--redo", action="store_true",
+                    help="ask again even when a clip already has that "
+                         "model's transcript")
+    sp.add_argument("--workers", type=int, default=4,
+                    help="how many clips to process at once")
+    sp.set_defaults(func=cmd_multi)
+
+    def own_audio(sp):
+        sp.add_argument("--name", default="My voice",
+                        help="who is speaking; each name gets its own folder")
+        sp.add_argument("--language", default="unknown",
+                        help="language spoken, e.g. english or malay")
+        sp.add_argument("--split-sec", type=float, default=OWN_MAX_CLIP_SEC,
+                        help="cut longer audio into clips of at most this "
+                             "length, at pauses (0 = keep it whole)")
+        sp.add_argument("--no-transcribe", dest="transcribe",
+                        action="store_false", default=True,
+                        help="only save the audio; label it later with "
+                             "retry --retry-pending")
+        return sp
+
+    sp = own_audio(common(sub.add_parser(
+        "record", help="record your own voice from the microphone")))
+    sp.add_argument("--seconds", type=float, default=0.0,
+                    help="stop after this long (0 = until you press Enter)")
+    sp.add_argument("--device", default="",
+                    help="microphone to use, from --list-devices")
+    sp.add_argument("--list-devices", action="store_true",
+                    help="show the microphones that can be used, then exit")
+    sp.set_defaults(func=cmd_record)
+
+    sp = own_audio(common(sub.add_parser(
+        "import", help="add audio or video files you already have")))
+    sp.add_argument("files", nargs="+", metavar="FILE",
+                    help="files, or folders to search for audio")
+    sp.set_defaults(func=cmd_import)
+
+    def training(name, help_text, func):
+        sp = common(sub.add_parser(name, help=help_text))
+        sp.add_argument("kind", choices=list(TRAIN_KINDS),
+                        help="stt = speech-to-text, tts = text-to-speech")
+        sp.add_argument("--folder", default="",
+                        help="training folder (default: OUTDIR/training/KIND)")
+        sp.set_defaults(func=func)
+        return sp
+
+    for name, help_text, func in (
+            ("prepare", "make a folder from the dataset that can train a "
+             "speech-to-text or text-to-speech model", cmd_prepare),
+            ("train", "fine-tune a model on your dataset, or build your own",
+             cmd_train)):
+        sp = training(name, help_text, func)
+        sp.add_argument("--checked-only", action="store_true",
+                        help="use only transcripts a person has approved")
+        sp.add_argument("--only-language", action="append", default=[],
+                        help="use only this language; repeatable")
+        sp.add_argument("--language", default="",
+                        help="language of clips whose language is unknown")
+        sp.add_argument("--voice", default="",
+                        help="tts: whose voice, when there are several")
+        sp.add_argument("--i-have-permission", action="store_true",
+                        help="tts: this is your voice, or the speaker agreed")
+        sp.add_argument("--azure", action="store_true",
+                        help="also write zips for Azure Custom Speech / voice")
+    sp.add_argument("--base", default="",
+                    help="model to start from, e.g. openai/whisper-small")
+    sp.add_argument("--from-scratch", action="store_true",
+                    help="build your own model from zero instead of "
+                         "fine-tuning; needs far more data")
+    sp.add_argument("--epochs", type=float, default=0,
+                    help="stt: how often to go through all clips (default 5)")
+    sp.add_argument("--steps", type=int, default=0,
+                    help="tts: training steps (default 4000)")
+    sp.add_argument("--batch", type=int, default=0,
+                    help="clips per step; lower it if memory runs out")
+
+    sp = training("use-model", "run the speech-to-text model you trained, or "
+                  "speak with your trained voice", cmd_use_model)
+    sp.add_argument("words", nargs="*",
+                    help="tts: what to say; stt: WAV files (none = serve the "
+                         "model to RaDUO)")
+    sp.add_argument("--out", default="", help="tts: WAV file to write")
 
     sp = common(sub.add_parser(
         "discover", help="find new stations on radio-browser.info and verify them"))
@@ -10918,6 +15264,15 @@ def build_parser() -> argparse.ArgumentParser:
                         metavar="PROFILE",
                         help="extra gateway to try when the chosen one errors "
                              "or is overloaded; repeatable, tried in order")
+        sp.add_argument("--also", action="append", default=[],
+                        metavar="PROFILE",
+                        help="also send every clip to this model and keep both "
+                             "transcripts; repeatable. The best one becomes "
+                             "the label and their agreement is recorded")
+        sp.add_argument("--recover", choices=("auto", "off"), default="auto",
+                        help="auto = when a transcript comes back empty or "
+                             "unfinished, send the missing part once more; "
+                             "off = never make extra requests")
         sp.add_argument("--failover-threshold", type=int, default=3,
                         help="consecutive failures before a gateway is paused")
         sp.add_argument("--failover-cooldown", type=float, default=120.0,
@@ -10975,11 +15330,55 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def use_program_folder() -> None:
+    """Keep the packaged program's files next to it, where people look.
+
+    A double-clicked program starts in an unpredictable folder. If its own
+    folder cannot be written to (Program Files), use one in the home folder.
+    """
+    folder = Path(sys.executable).resolve().parent
+    try:
+        with open(folder / ".write-test", "w"):
+            pass
+        (folder / ".write-test").unlink()
+    except OSError:
+        folder = Path.home() / APP_SHORT_NAME
+        folder.mkdir(exist_ok=True)
+    os.chdir(folder)
+    if not Path(DEFAULT_CONFIG).exists():
+        # copied once, so an update never replaces an edited station list
+        Path(DEFAULT_CONFIG).parent.mkdir(exist_ok=True)
+        shutil.copyfile(resource_path(DEFAULT_CONFIG), DEFAULT_CONFIG)
+
+
+def outside_env(**extra) -> dict:
+    """Environment for programs that are not part of the packaged RaDUO.
+
+    PyInstaller points the library search at its own copies, which would make
+    another Python load the wrong ones.
+    """
+    env = {**os.environ, **extra}
+    if getattr(sys, "frozen", False):
+        if sys.platform.startswith("win"):
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        else:
+            for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+                before = env.pop(f"{name}_ORIG", None)
+                env.pop(name, None)
+                if before:
+                    env[name] = before
+    return env
+
+
 def main(argv=None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:                                      # noqa: BLE001
         pass
+    if getattr(sys, "frozen", False) and argv is None and sys.argv[1:] in (
+            [], ["gui"]):
+        use_program_folder()
     parser = build_parser()
     # Bare `python radio_dataset.py` opens the desktop app. Anything that
     # starts with a flag is treated as `collect`, so `--hours 2` still works.
@@ -11014,6 +15413,15 @@ def main(argv=None) -> int:
             fallback_ids.append(fallback["id"])
         args.fallback = fallback_ids
 
+        args._also_profiles = []
+        for ref in getattr(args, "also", []) or []:
+            extra = profile_by_ref(profiles, ref)
+            if extra is None:
+                sys.exit(f"no model '{ref}' in {args.models_file}. Available: "
+                         + ", ".join(profile["id"] for profile in profiles))
+            if extra not in args._also_profiles:
+                args._also_profiles.append(extra)
+
     if getattr(args, "profile", ""):
         match = profile_by_ref(profiles, args.profile)
         if match is None:
@@ -11024,6 +15432,15 @@ def main(argv=None) -> int:
         args._primary_profile = match
         log(f"profile '{match['label']}': {args.api} "
             f"model={backend_model(args)}", level=0)
+
+    elif (hasattr(args, "models_file") and not args.api
+            and args.backend in GENERIC_BACKENDS):
+        # nothing was chosen: use the first model that is ready to go
+        match = pick_ready_profile(args)
+        if match:
+            apply_profile(args, match)
+            args._primary_profile = match
+            log(f"no --profile given, using '{match['label']}'", level=2)
 
     # Per-language model routing: saved routes first, then explicit CLI
     # overrides. Every table entry points into the same immutable profile list.
@@ -11048,9 +15465,19 @@ def main(argv=None) -> int:
                 f"({profile['model']})", level=0)
 
     command = getattr(args, "cmd", "")
-    uses_asr = (command in ("collect", "retry", "crosscheck")
+    own_audio = (command in ("record", "import") and args.transcribe
+                 and not getattr(args, "list_devices", False))
+    uses_asr = (command in ("collect", "retry", "crosscheck") or own_audio
                 or (command == "discover" and bool(args.verify_asr)))
+    if uses_asr or command == "multi":
+        for name, eff in also_args(args):
+            reason = gateway_unusable_reason(eff)
+            if reason:
+                sys.exit(f"--also {name}: {reason}")
     if uses_asr:
+        if not args.api and args.backend in GENERIC_BACKENDS \
+                and not chain_usability(args)["usable"]:
+            sys.exit(NO_MODEL_HELP)
         contexts = [("default", None)]
         contexts.extend(
             (f"route {lang}", Station(id=f"route-{lang}", name=lang,
@@ -11073,7 +15500,7 @@ def main(argv=None) -> int:
                     name for name, _ in chain), level=0)
 
         billed = sorted({METERED_PROTOCOLS[backend_kind(eff)]
-                         for _, eff in resolve_chain(args)
+                         for _, eff in resolve_chain(args) + also_args(args)
                          if backend_kind(eff) in METERED_PROTOCOLS})
         if billed:
             log(f"STT chain includes {' and '.join(billed)} (metered)", level=0)
@@ -11081,9 +15508,14 @@ def main(argv=None) -> int:
     if getattr(args, "hours", None) == 0:
         args.hours = None
     args._outdir = Path(getattr(args, "outdir", DEFAULT_OUTDIR))
-    ffmpeg = getattr(args, "ffmpeg", None)
-    if ffmpeg and shutil.which(ffmpeg) is None and not Path(ffmpeg).exists():
-        sys.exit(f"ffmpeg not found ('{ffmpeg}'). Install it or pass --ffmpeg.")
+    if getattr(args, "ffmpeg", None):
+        found = find_ffmpeg(args.ffmpeg)
+        if found:
+            args.ffmpeg = found
+        elif command in ("collect", "probe", "record", "import", "discover"):
+            sys.exit(f"ffmpeg not found ('{args.ffmpeg}'). Install it from "
+                     f"https://ffmpeg.org/download.html, put it next to this "
+                     f"program, or pass --ffmpeg.")
     return args.func(args)
 
 
