@@ -9803,11 +9803,15 @@ class Look:
         self._styles(ttk.Style(self.root), self.line)
         for painter in self.painters:
             painter()
+        self.title_bar()
+
+    def title_bar(self) -> None:
+        """Windows draws the title bar; ask it to match."""
         if sys.platform.startswith("win"):
-            try:                                  # match the title bar as well
+            try:
                 import ctypes
                 self.root.update_idletasks()
-                on = ctypes.c_int(name == "dark")
+                on = ctypes.c_int(self.name == "dark")
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(
                     ctypes.windll.user32.GetParent(self.root.winfo_id()), 20,
                     ctypes.byref(on), ctypes.sizeof(on))
@@ -10399,7 +10403,21 @@ class RadioDatasetApp:
 
         sharp_on_windows()
         self.root = tk.Tk()
+        self.root.withdraw()          # shown when it is complete, see below
         self.root.title(f"{APP_SHORT_NAME} - {APP_NAME}")
+        # before the window is seen: the taskbar keeps the first icon it gets
+        self.icon = None
+        try:
+            self.icon = tk.PhotoImage(
+                file=str(resource_path("assets/raduo.png")))
+            if sys.platform.startswith("win"):
+                ico = str(resource_path("assets/raduo.ico"))
+                self.root.iconbitmap(default=ico)     # dialogs
+                self.root.iconbitmap(ico)             # this window
+            else:
+                self.root.iconphoto(True, self.icon)
+        except tk.TclError:
+            pass
         self.look = Look(self.root)
         self.settings_path = self.models_path.parent / "settings.json"
         try:
@@ -10414,18 +10432,6 @@ class RadioDatasetApp:
         high = min(px(860), int(self.root.winfo_screenheight() * 0.88))
         self.root.geometry(f"{wide}x{high}")
         self.root.minsize(min(px(1130), wide), min(px(620), high))
-        self.icon = None
-        try:
-            self.icon = tk.PhotoImage(
-                file=str(resource_path("assets/raduo.png")))
-            self.root.iconphoto(True, self.icon)
-            if sys.platform.startswith("win"):
-                ico = str(resource_path("assets/raduo.ico"))
-                self.root.iconbitmap(default=ico)     # dialogs
-                self.root.iconbitmap(ico)             # taskbar
-        except tk.TclError:
-            pass
-
         # one dot per state a clip can be in
         self.dots = {}
 
@@ -10481,6 +10487,8 @@ class RadioDatasetApp:
         self.reload_transcripts()
         self.nb.select("home")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.deiconify()
+        self.look.title_bar()
         self._tick_id = self.root.after(self.POLL_MS, self._tick)
 
     # -- small building blocks -----------------------------------------
