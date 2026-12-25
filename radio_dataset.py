@@ -10419,9 +10419,10 @@ class RadioDatasetApp:
             self.icon = tk.PhotoImage(
                 file=str(resource_path("assets/raduo.png")))
             self.root.iconphoto(True, self.icon)
-            if sys.platform.startswith("win"):     # also sets the taskbar's
-                self.root.iconbitmap(
-                    default=str(resource_path("assets/raduo.ico")))
+            if sys.platform.startswith("win"):
+                ico = str(resource_path("assets/raduo.ico"))
+                self.root.iconbitmap(default=ico)     # dialogs
+                self.root.iconbitmap(ico)             # taskbar
         except tk.TclError:
             pass
 
