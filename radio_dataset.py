@@ -8177,11 +8177,12 @@ CONFIGURING THE SPEECH-TO-TEXT MODEL
     1. Models page -> select the Qwen model -> Edit -> under "If this gateway
        errors or is overloaded, try these next (in order)" add the backup
        (another self-hosted endpoint, RevoLab Aisyah, ElevenLabs Scribe ...).
-    2. Routes -> Language: english -> use model: Qwen -> Set route.
+    2. Same page, "Use a different model for one language": english goes to
+       Qwen -> Set.
 
-  The Routes table then shows the whole plan per language, including an
+  The table below it then shows the whole plan per language, including an
   "If it fails, try" column, so a language whose model has no backup is
-  visible as "(nothing - the clip fails)". Equivalent from the CLI, where the
+  visible as "nothing, the clip fails". Equivalent from the CLI, where the
   chain is the routed profile followed by its saved fallbacks:
 
     collect --route english=qwen-local --fallback revolab-aisyah-pro
@@ -8212,14 +8213,14 @@ CLASS BALANCE
     tamil 1.2% (x31.7); +6h12m00s needed for parity
 
   Verdicts come from the largest-to-smallest ratio: up to 1.5x balanced, up to
-  3x mild imbalance, up to 10x imbalanced, beyond that severe. In the Dataset
-  tab a class more than 30% away from an even share is tinted, over-represented
-  in blue and under-represented in orange. dataset.xlsx adds a `balance` sheet
-  with the same figures per grouping.
+  3x mild imbalance, up to 10x imbalanced, beyond that severe. The Dataset
+  page draws the groups as bars with a line at the even share, and highlights
+  the ones that have clearly less. dataset.xlsx adds a `balance` sheet with
+  the same figures per grouping.
 
   Ways to act on it: record longer with --only for the thin languages, weight
   the sampler in your training code, or cap the dominant class. Note the
-  station roster itself is uneven (71 English stations against 2 Tamil), so
+  station list itself is uneven (108 English stations against 2 Tamil), so
   equal recording time does not produce equal audio.
 
   Route a station language to its own ordered chain with repeatable --route:
@@ -9438,6 +9439,9 @@ def sharp_on_windows() -> None:
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            # a taskbar button of its own, not one shared with Python
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "dkly.RaDUO")
         except (AttributeError, OSError):
             pass
 
@@ -9893,7 +9897,7 @@ class Look:
         button("TButton", "bg", "text", "hover", "line", padding=pad,
                relief="raised", anchor="center", width=0)
         button("TMenubutton", "bg", "text", "hover", "line", padding=pad,
-               relief="raised", arrowcolor=c["muted"], width=0)
+               relief="raised", arrowcolor=c["muted"], arrowsize=px(5), width=0)
         strong = {"font": self.font(0, "bold"), "padding": (px(16), px(6))}
         button("Accent.TButton", "accent", "on_accent", "accent_hover",
                "accent", **strong)
@@ -10329,7 +10333,7 @@ class CompareDialog:
                            command=lambda e=entry: use(e)).pack(side="right")
             box = tk.Text(card, wrap="word", relief="flat",
                           height=min(9, 1 + len(text) // 95),
-                          background=UI["bg"], font=look.font(1))
+                          highlightthickness=0, font=look.font(1))
             box.insert("1.0", text or f"({entry.get('error') or 'no speech'})")
             box.configure(state="disabled")
             box.pack(fill="x", pady=(look.px(6), 0))
@@ -10415,6 +10419,9 @@ class RadioDatasetApp:
             self.icon = tk.PhotoImage(
                 file=str(resource_path("assets/raduo.png")))
             self.root.iconphoto(True, self.icon)
+            if sys.platform.startswith("win"):     # also sets the taskbar's
+                self.root.iconbitmap(
+                    default=str(resource_path("assets/raduo.ico")))
         except tk.TclError:
             pass
 
@@ -14918,7 +14925,8 @@ def cmd_stats(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="radio_dataset.py",
-        description="Capture live radio worldwide and auto-label it with Qwen3-ASR.",
+        description="Record radio or your own voice, transcribe it and build "
+                    "a speech dataset. Without a command the window opens.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=False)
 
