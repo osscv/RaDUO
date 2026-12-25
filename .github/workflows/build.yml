@@ -80,6 +80,10 @@ jobs:
           Stop-Process $app
           if (-not (Test-Path trial/source/stations.json)) { throw "No station list" }
 
+      - name: Try start.bat
+        shell: cmd
+        run: call start.bat about < nul
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
