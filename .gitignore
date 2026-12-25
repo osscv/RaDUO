@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+
+# your recordings, transcripts, exports and trained models
+dataset/*
+!dataset/sample/
+
+# secrets and local settings
+.env
+source/*.bak
+
+# FFmpeg placed next to the program
+ffmpeg/
+ffmpeg.exe
+
+.DS_Store
+Thumbs.db
+
+# choices made in the window
+source/settings.json
