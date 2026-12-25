@@ -1,283 +1,312 @@
-# RaDUO
+<div align="center">
 
-**Version V6.7**  
-**By Davon Khoo** · [www.dkly.net](https://www.dkly.net) · [Project page](https://www.dkly.net/projects/9)
+![RaDUO: record radio or your own voice, transcribe it with several models, and train your own speech model](docs/images/banner.png)
 
-**RaDUO** (Radio Dataset Utility and Organizer) turns live radio broadcasts into a multilingual speech-to-text (STT) dataset for ASR research, evaluation, and model-training preparation.
+[![Build](https://github.com/osscv/RaDUO/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/osscv/RaDUO/actions/workflows/build.yml)
+![Version 6.7](https://img.shields.io/badge/version-6.7-0f766e)
+![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-3776ab?logo=python&logoColor=white)
+![Windows, macOS, Linux](https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-555)
 
-The project records multiple stations in parallel, cuts streams into short audio clips, transcribes each clip, calculates basic audio-quality features, and writes searchable metadata. The included dataset contains 16 kHz, mono WAV clips together with transcripts, station information, language labels, and optional word timings.
+**[Download for Windows](#windows-no-python-needed)** &nbsp;·&nbsp;
+[Quick start](#quick-start) &nbsp;·&nbsp;
+[Tour](#tour) &nbsp;·&nbsp;
+[Train a model](#train-your-own-model) &nbsp;·&nbsp;
+[Command line](#command-line) &nbsp;·&nbsp;
+[Terms](#legal)
 
-## Disclaimer
+</div>
 
-**Radio ASR Dataset Builder**  
-Made by **KHOO LAY YANG** · [www.dkly.net](https://www.dkly.net)
+RaDUO (Radio Dataset Utility and Organizer) builds speech datasets. It records live radio, your microphone or files you already have, cuts the audio into clips at natural pauses, has them transcribed by the speech-to-text services you choose, and lets you check the result. The finished dataset can train a speech-to-text model or a voice of your own, from the same window.
 
-### Purpose
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.png">
+  <img alt="RaDUO's overview page: recorded audio, clips by status, usable audio by language and a list of clips to check" src="docs/images/home.png">
+</picture>
 
-This tool exists for learning and research: building speech datasets for study
-and experimentation. It is not intended for commercial resale of the
-recordings or the transcripts produced with it.
-
-### Use at your own risk
-
-Provided as is, with no warranty of any kind. You are responsible for how you
-run it and for whatever you do with the output.
-
-### Copyright and law
-
-Radio broadcasts, the audio within them, and the resulting transcripts may be
-protected by copyright and by other rights. Respect the original rights
-holders, each broadcaster's terms of use, and the laws that apply where you
-are. Obtain permission where it is required. Do not use this tool to
-redistribute content you have no right to share.
-
-### Where the streams come from
-
-Every radio source is either a publicly available stream or comes from a
-third-party directory API such as [radio-browser.info](https://www.radio-browser.info/).
-This project does not own, host, control, or endorse these streams, and makes
-no claim to the content they carry. Stream URLs may change or stop working at
-any time.
-
-### Be a considerate client
-
-Do not abuse this tool. Do not use it to place unreasonable load on any stream
-server or API, and do not use it for denial-of-service or anything resembling
-one. Keep the number of simultaneous connections sensible, avoid needless
-reconnection loops, and stop when you have what you need. One
-listener-equivalent connection per station is the intended behaviour.
+<sub>Recordings and transcripts in the screenshots are invented examples. The program has dark and light colours; you switch with one click.</sub>
 
 ## What it does
 
-- Captures live radio from a built-in roster of stations across Asia, Australia, Europe, and North America.
-- Creates random-length speech segments, generally around 20–30 seconds with a longer-segment tail.
-- Sends clips to configurable STT providers, including OpenAI-compatible gateways, Qwen, ElevenLabs, RevoLab, Deepgram, Inworld, OpenRouter, and Telnyx.
-- Stores the transcript, detected language, station and regional metadata, timing information, and audio statistics.
-- Keeps failed or incomplete rows available for retry, cleanup, review, and export.
-- Produces CSV, JSONL, Excel, and Hugging Face `audiofolder`-style metadata.
+- **Records many stations at once.** 299 stations in 20 countries are included, and you can search for more or add your own.
+- **Records you.** Use your microphone, or import audio and video files.
+- **Asks several models about the same clip.** ElevenLabs, Deepgram, OpenRouter, RevoLab, Inworld, Telnyx or your own server. Every answer is kept, and the one most models agree on is used.
+- **Repairs bad transcripts.** Silent files, empty answers and sentences cut off by a timeout are detected and retried, or marked for you.
+- **Makes checking quick.** Listen, correct, approve, next. Sort, search, filter by status or language, and change many clips at once.
+- **Shows what is missing.** Charts tell you which languages, countries or stations have too little usable audio.
+- **Trains models.** Fine-tune Whisper, build speech-to-text from zero, or create a voice from your own recordings.
+- **Exports** to Excel, CSV, JSONL and the Hugging Face `audiofolder` layout, plus upload files for Azure Custom Speech.
 
-## GUI
-
-RaDUO also includes a desktop GUI for managing the complete dataset workflow.
-The GUI can discover radio stations from publicly available radio-directory
-APIs, manage radio sources, configure ASR models and fallback chains, collect
-audio and transcripts, manage provider API keys and usage limits, edit
-transcripts, inspect dataset statistics, retry processing, and follow activity
-logs.
-
-Launch it with:
-
-```powershell
-python radio_dataset.py gui
-```
-
-Running `python radio_dataset.py` without a subcommand also opens the GUI.
-
-### Radio source and transcript management
-
-Manage radio sources discovered from public APIs, inspect station metadata, and
-review or edit collected transcripts.
-
-![RaDUO radio source and transcript management](docs/screenshots/radio-source-and-transcripts.png)
-
-### ASR model and fallback management
-
-Add ASR providers, configure models, define language routes, and set ordered
-fallback providers for failed requests.
-
-![RaDUO ASR model management](docs/screenshots/asr-models.png)
-
-### Collection
-
-Configure and start collection jobs that capture radio audio, create clips,
-send them for transcription, and save the resulting metadata.
-
-![RaDUO collection workflow](docs/screenshots/collect.png)
-
-### ASR API key management
-
-Track provider keys without exposing them in the dataset. Usage limits can be
-configured by units such as requests, seconds, minutes, hours, characters, or
-tokens.
-
-![RaDUO ASR API key management](docs/screenshots/api-key-management.png)
-
-### Dataset management and statistics
-
-Inspect language, country, station, and category balance; review dataset
-quality; and manage retry, cleanup, and purge operations.
-
-![RaDUO dataset statistics and management](docs/screenshots/dataset.png)
-
-### Activity logs
-
-Follow the processing activity and see what the collector, recorder, and
-transcription workers are doing behind the scenes.
-
-![RaDUO activity logs](docs/screenshots/activity-logs.png)
-
-## Project layout
-
-```text
-RaDUO/
-├── radio_dataset.py       # Capture, transcription, cleanup, and export CLI
-├── docs/screenshots/      # GUI screenshots used in this README
-├── source/                # Optional station and STT configuration
-└── dataset/               # Generated audio and metadata
-    └── sample/             # Small synthetic public schema sample
-        ├── README.md
-        └── metadata.jsonl  # 35 placeholder rows; no audio
-    ├── audio/<station>/*.wav
-    ├── metadata.jsonl     # Source-of-truth record for each clip
-    ├── metadata.csv       # Training-oriented metadata
-    ├── dataset_readable.csv
-    ├── dataset.xlsx
-    ├── manifest.csv
-    ├── word_timings/*.json
-    ├── removed_rows.jsonl
-    └── run_config.json
-```
-
-`source/stations.json` and `source/models.json` are optional. Without them, RaDUO uses the built-in station roster and built-in STT profiles. Use `init-config` when you want editable copies.
-
-For a public repository, use
-[`source/models.example.json`](source/models.example.json) as the configuration
-template. Copy it to `source/models.json` locally and set credentials through
-environment variables. [`.env.example`](.env.example) lists the supported
-variable names. The real `source/models.json`, API keys, key-usage state,
-generated audio, and generated dataset metadata must not be published.
-
-The committed model configuration contains only placeholders. Replace
-`example.invalid` and `your-model-name` in your local copy before collecting.
-
-The repository includes a 35-row synthetic schema sample in
-[`dataset/sample/metadata.jsonl`](dataset/sample/metadata.jsonl). It contains
-no audio, real broadcast transcript, API key, or live provider endpoint and is
-kept only to demonstrate the expected metadata shape.
-
-## Requirements
-
-- Python 3.10 or newer
-- `ffmpeg` available on `PATH`
-- Python packages:
-
-  ```powershell
-  python -m pip install requests openpyxl
-  ```
-
-- Access to at least one configured STT endpoint. Metered providers may also require an API key.
-
-Check the installation before collecting:
-
-```powershell
-ffmpeg -version
-python radio_dataset.py guide
+```mermaid
+flowchart LR
+    A[Live radio] --> D[Clips cut at pauses]
+    B[Your microphone] --> D
+    C[Audio and video files] --> D
+    D --> E[One or more<br>speech-to-text models]
+    E --> F[Repair, compare,<br>mark doubtful clips]
+    F --> G[You check<br>and approve]
+    G --> H[Excel, CSV,<br>JSONL]
+    G --> I[Train your own<br>STT or TTS model]
 ```
 
 ## Quick start
 
-Run these commands from the project directory:
+### Windows, no Python needed
 
-```powershell
-# Optional: write editable station and model configuration files
-python radio_dataset.py init-config
+1. Open [Releases](https://github.com/osscv/RaDUO/releases) and download `RaDUO-windows.zip`.
+2. Unzip it and double-click `RaDUO.exe`.
+3. The first page shows what is still missing. It can install FFmpeg for you, and it asks for an API key for one speech-to-text service.
 
-# Check whether the configured radio streams are reachable
-python radio_dataset.py probe
+The program is not signed, so Windows may show a warning the first time. Choose **More info**, then **Run anyway**.
 
-# Collect and transcribe approximately ten hours of material
-python radio_dataset.py collect --hours 10
+If there is no release yet, or you want the newest build, open the latest run on the [Actions page](https://github.com/osscv/RaDUO/actions/workflows/build.yml?query=branch%3Amain) and download `RaDUO-windows` under Artifacts. GitHub asks you to sign in for that.
 
-# Inspect counts, languages, stations, and processing status
-python radio_dataset.py stats
+### With Python
+
+You need [Python 3.10 or newer](https://www.python.org/downloads/) and [FFmpeg](https://ffmpeg.org/download.html). [Download the code](https://github.com/osscv/RaDUO/archive/refs/heads/main.zip) or clone it:
+
+```bash
+git clone https://github.com/osscv/RaDUO.git
 ```
 
-The collector can be stopped with `Ctrl+C`; completed clips and metadata remain in `dataset/` and can be continued or exported later.
+Then start it. The first start sets everything up.
 
-## Useful commands
+| System | Start |
+| --- | --- |
+| Windows | double-click `start.bat` |
+| macOS, Linux | run `./start.sh` in the folder |
 
-```powershell
-# Collect only selected stations or languages
-python radio_dataset.py collect --only cantonese --only malay
-python radio_dataset.py collect --only "Hong Kong" --exclude music
+<details>
+<summary>Prefer to install by hand?</summary>
 
-# Use a fixed clip-length range instead of the default distribution
-python radio_dataset.py collect --min-sec 30 --max-sec 60
-
-# Re-run transcription for failed clips
-python radio_dataset.py retry
-
-# Rebuild Excel and CSV exports from metadata.jsonl
-python radio_dataset.py export
-
-# Review or remove unusable audio and rows
-python radio_dataset.py cleanup
-python radio_dataset.py purge
+```bash
+pip install -r requirements.txt
 ```
 
-Run `python radio_dataset.py <command> --help` for command-specific options. The complete built-in guide is also available with `python radio_dataset.py guide`.
-
-## STT configuration
-
-Use `source/models.json` to define providers, credentials, and language routes. Prefer environment variables for secrets rather than placing API keys in files:
-
-```powershell
-$env:ELEVENLABS_API_KEY = "your-key"
-$env:REVOLAB_API_KEY = "your-key"
-$env:DEEPGRAM_API_KEY = "your-key"
+```bash
+python radio_dataset.py
 ```
 
-For a self-hosted OpenAI-compatible endpoint:
+RaDUO needs only two packages, `requests` and `openpyxl`. FFmpeg is a separate program:
 
-```powershell
-$env:RADUO_STT_API = "http://localhost:8820/v1/audio/transcriptions"
+| System | Install FFmpeg |
+| --- | --- |
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Debian, Ubuntu | `sudo apt install ffmpeg python3-tk python3-venv` |
 
-python radio_dataset.py collect `
-  --model qwen3-asr-1-7b
+</details>
+
+### Your first dataset
+
+1. **Add a key.** On *API keys*, press **Add key** and paste the key of any provider below.
+2. **Record.** On *Radio*, tick a few stations and press **Start recording**, or open *My voice* and press **Record**.
+3. **Check.** On *Transcripts*, listen, correct what is wrong and press **Approve, next**.
+4. **Use it.** On *Dataset*, press **Export now**, or open *Train a model*.
+
+## Tour
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/radio.png" alt="Choosing stations, clip length and models"><br><b>Radio, set up.</b> Pick stations one by one, or by language, country, region or type.</td>
+<td width="50%"><img src="docs/images/live.png" alt="Eight stations being recorded at the same time"><br><b>Radio, live.</b> See what every station is doing while clips are transcribed.</td>
+</tr>
+<tr>
+<td><img src="docs/images/voice.png" alt="Recording your own voice"><br><b>My voice.</b> Speak, stop, read the transcript. Import files with the button at the top.</td>
+<td><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/transcripts-light.png"><img src="docs/images/transcripts.png" alt="The list of transcripts with an editor below it"></picture><br><b>Transcripts.</b> A coloured dot shows the status of each clip. Edit below the list.</td>
+</tr>
+<tr>
+<td><img src="docs/images/dataset.png" alt="Usable audio per language, compared with an even share"><br><b>Dataset.</b> How much there is and how well it is balanced.</td>
+<td><img src="docs/images/train.png" alt="Options for training a model"><br><b>Train a model.</b> Choose what to build, press start and follow the progress.</td>
+</tr>
+<tr>
+<td><img src="docs/images/models.png" alt="The list of speech-to-text models"><br><b>Models.</b> Services, backups if one fails, and a different model per language.</td>
+<td><img src="docs/images/stations.png" alt="The list of radio stations"><br><b>Stations.</b> Find, add, test and switch stations on or off.</td>
+</tr>
+</table>
+
+## Several models for the same clip
+
+One model can be confidently wrong. Ask two or three and the mistakes stand out.
+
+![Three models heard the same clip; one heard "eleven" instead of "seven"](docs/images/compare.png)
+
+On *Radio*, choose extra models under **Ask more models about the same clip**. For clips you already have, use **Ask more models** on *Dataset*, or select them on *Transcripts* and open **Bulk actions**.
+
+- Every answer is saved with the clip and in `transcripts.csv`.
+- The answer most models agree on becomes the transcript. Your main model wins a tie.
+- Clips with little agreement are listed under **Models disagree**.
+- Text you corrected or approved is never replaced.
+- Each extra model is one more request per clip, and the provider charges for it.
+
+### Services that are ready to use
+
+| Service | Profile | Key variable |
+| --- | --- | --- |
+| [ElevenLabs](https://elevenlabs.io) Scribe | `elevenlabs-scribe` | `ELEVENLABS_API_KEY` |
+| [Deepgram](https://deepgram.com) Nova-3 | `deepgram-nova-3` | `DEEPGRAM_API_KEY` |
+| [OpenRouter](https://openrouter.ai) Whisper large v3 and others | `openrouter-whisper` | `OPENROUTER_API_KEY` |
+| [RevoLab](https://revolab.ai) Aisyah 1.0 Pro | `revolab-aisyah-pro` | `REVOLAB_API_KEY` |
+| [Inworld](https://inworld.ai) STT 1 | `inworld-stt-1` | `INWORLD_API_KEY` |
+| [Telnyx](https://telnyx.com) Whisper large v3 turbo | `telnyx-whisper` | `TELNYX_API_KEY` |
+
+**Your own server**, for example Qwen3-ASR or Whisper, works too if it accepts OpenAI's `/v1/audio/transcriptions` request: press **Add model** and enter its address and model name, or use `--api` and `--model` on the command line. A model you trained with RaDUO is added the same way, by itself.
+
+## Empty, short and cut-off clips
+
+| What happens | What RaDUO does |
+| --- | --- |
+| The file is broken or silent | Marks it *no audio* before a request is sent, so it costs nothing |
+| People speak, but the answer is empty | Sends only the spoken part again |
+| The transcript stops while people are still talking | Sends the rest and joins the two parts |
+| The request times out | Sends the clip in two halves |
+| A clip would end in the middle of a word | Records on for a moment until there is a pause |
+| Nothing helps | Marks the clip, so you find it under **Needs checking** |
+
+To repair older clips, press **Fix failed, empty and cut-off clips** on *Dataset*.
+
+## Train your own model
+
+Open *Train a model*, choose what to build and press **Start training**.
+
+| | Speech to text | Text to speech |
+| --- | --- | --- |
+| What you get | A model that writes down speech like yours | A voice that sounds like you |
+| Starts from | Whisper (tiny to large), or zero | SpeechT5 |
+| Learns from | Radio, your voice and imported files | Only your own recordings |
+| Audio to aim for | More than 1 hour; much more from zero | More than 30 minutes, one speaker |
+| Afterwards | Press **Use my model**; it appears under *Models* | Press **Use my model** and type a sentence |
+
+- **Which clips are used.** Clips marked as doubtful, excluded or repeated are left out. You can limit training to transcripts you approved.
+- **What it needs.** Python 3.10 or newer, also with the Windows program. The first training downloads 2 to 6 GB. An NVIDIA graphics card is strongly recommended.
+- **No graphics card?** Press **Only make the folder** and copy that folder to a computer or cloud notebook that has one. It contains everything.
+- **Prefer Azure?** Tick **Also make upload files for Azure** to get ZIP files for [Custom Speech](https://learn.microsoft.com/azure/ai-services/speech-service/custom-speech-overview) or custom voice.
+- **Fine-tuning or from zero?** Fine-tuning is right for almost everyone. From zero needs very large amounts of audio before it is useful.
+
+RaDUO never builds a voice from radio recordings, and asks you to confirm that the speaker has agreed.
+
+## Command line
+
+Everything also works without the window. With the Windows program, write `raduo-cli.exe` instead of `python radio_dataset.py`.
+
+```bash
+python radio_dataset.py collect --only malay --hours 2 --also deepgram-nova-3
 ```
 
-You can also pass the endpoint for one run with `--api`. RaDUO does not
-provide a built-in remote STT gateway; configure your own endpoint before
-starting a collection.
+| Command | What it does |
+| --- | --- |
+| `gui` | Open the window (also without a command) |
+| `probe` | Check which stations can be reached |
+| `collect --hours 10` | Record and transcribe radio |
+| `record --name Ana --language english` | Record your microphone |
+| `import talk.mp3 lecture.mp4 --name Ana` | Add audio or video files |
+| `multi --also deepgram-nova-3 --sample 50` | Ask another model about clips you have |
+| `retry` | Fix failed, empty and cut-off clips |
+| `stats` | Show how much there is per language, country and station |
+| `export` | Rebuild the Excel and CSV files |
+| `prepare stt`, `train stt`, `use-model stt` | Train and run a speech-to-text model |
+| `prepare tts`, `train tts`, `use-model tts "Hello"` | Train and use your voice |
+| `discover` | Find new stations on radio-browser.info |
+| `cleanup`, `purge` | Preview and remove unusable audio or rows |
+| `guide` | Print the complete manual |
 
-Every run writes its resolved provider, model, and route information to `dataset/run_config.json`. Do not commit API keys or other credentials.
+Add `--help` to a command for its options. Keys are best kept in environment variables.
 
-## Open-source release checklist
+macOS and Linux:
 
-Before publishing to GitHub:
+```bash
+export OPENROUTER_API_KEY="your-key"
+```
 
-1. Revoke and replace any API key that has ever appeared in a config file,
-   terminal output, screenshot, commit, or generated metadata.
-2. Publish source code, documentation, screenshots, and
-   `source/models.example.json`; do not publish `source/models.json`.
-3. Keep `dataset/` private unless you have permission to redistribute every
-   recording, transcript, stream-derived artifact, and word-timing file.
-4. Check the repository history and GitHub secret scanning before making the
-   repository public. Removing a secret from the current file does not remove
-   it from old commits.
+Windows PowerShell:
 
-## Dataset fields and quality review
+```powershell
+$env:OPENROUTER_API_KEY = "your-key"
+```
 
-`metadata.jsonl` is the canonical per-clip record. Common fields include:
+## The dataset
 
-- `audio_path`, `duration_sec`, `sample_rate`, and `channels`
-- `station_id`, `station_name`, `country`, `region`, `city`, and `category`
-- `station_language`, `asr_lang`, `asr_lang_norm`, and `lang_match`
-- `text`, `status`, `keep`, and `note`
-- `rms`, `dbfs`, `peak`, `voiced_ratio`, and `clipping_ratio`
-- `word_timings` and `word_timing_status`, when supported by the STT provider
+```text
+dataset/
+├── audio/<station>/*.wav     clips, 16 kHz mono
+├── metadata.jsonl            one line per clip; everything else is made from it
+├── metadata.csv              for training, Hugging Face audiofolder layout
+├── dataset.xlsx              workbook with a balance sheet
+├── dataset_readable.csv      easy to read
+├── transcripts.csv           every model's answer
+├── word_timings/*.json       start and end of each word, if the model gives them
+└── training/                 training folders
+```
 
-Before training, review at least the rows where `lang_match` is false, `status` is not `ok`, audio is clipped or mostly silent, and transcripts contain obvious recognition errors. Radio contains music, advertisements, overlapping speakers, background noise, code-switching, and broadcast content that may not be suitable for every ASR task.
+<details>
+<summary>The most useful fields</summary>
 
-## Legal and ethical use
+| Field | Meaning |
+| --- | --- |
+| `text` | The transcript |
+| `status`, `keep`, `reviewed` | Transcribed or failed, usable or not, approved by you |
+| `audio_path`, `duration_sec` | The file and its length |
+| `station_name`, `station_language`, `country`, `region`, `category` | Where it comes from |
+| `asr_lang`, `lang_match` | The language that was heard, and whether it fits the station |
+| `transcript_issue` | `no_audio`, `no_speech` or `cut_off`, if something is wrong |
+| `n_models`, `model_agreement`, `transcripts` | How many models answered, how much they agree (0 to 1), all answers |
+| `dbfs`, `peak`, `voiced_ratio`, `clipping_ratio` | Loudness and audio quality |
 
-Radio recordings, broadcasts, station streams, and generated transcripts may be protected by copyright, privacy, broadcaster terms, or other rights. You are responsible for obtaining permission where required and for complying with applicable law. Use reasonable connection limits, avoid unnecessary reconnections, and do not redistribute material unless you have the right to do so.
+A small invented sample is in [`dataset/sample`](dataset/sample/README.md).
 
-## Status
+</details>
 
-RaDUO is a dataset-preparation utility, not a finished model or a guarantee of transcript accuracy. Stream URLs and third-party APIs can change or become unavailable; run `probe` before long collections and preserve the `run_config.json` file alongside each dataset release for reproducibility.
+### Stations that are included
 
-## Community
-Thanks to the [LINUX DO](https://linux.do/) community for providing an open and friendly platform for technical discussions.
+| Language | Stations | | Region | Stations |
+| --- | ---: | --- | --- | ---: |
+| English | 108 | | Southeast Asia | 96 |
+| Mandarin | 63 | | Greater China | 88 |
+| Indonesian | 40 | | Europe | 55 |
+| Cantonese | 38 | | North America | 26 |
+| Malay | 29 | | Oceania | 21 |
+| Other or unknown | 21 | | Other or unknown | 13 |
 
+Stream addresses change. Press **Test streams** on *Stations* before a long recording.
 
+## For developers
+
+```text
+radio_dataset.py      the whole program
+training/             scripts that are copied into a training folder
+source/               station list and model settings
+packaging/            builds the Windows program
+tests/                need no internet, microphone or API key
+```
+
+```bash
+python -m unittest discover -s tests
+```
+
+Every push runs the tests and builds the Windows program. Pushing a tag such as `v6.7` also publishes it under Releases:
+
+```bash
+git tag v6.7 && git push origin v6.7
+```
+
+<details>
+<summary>Before you publish a dataset or your own copy</summary>
+
+1. Replace every API key that was ever in a file, screenshot, commit or log. Deleting it from the newest version does not remove it from the history.
+2. Keep real keys out of `source/models.json`. The one in this repository has placeholders only.
+3. Share recordings and transcripts only if you have the right to. `.gitignore` keeps `dataset/` out of Git for that reason.
+
+</details>
+
+## Legal
+
+RaDUO is for learning and research and comes without warranty. Radio programmes, music and their transcripts usually belong to someone else: you need the right to record, share or train on what you use. Tell people before you record them. The included stations are public addresses and not partners of this project.
+
+RaDUO has no server and no analytics. Your audio goes only to the speech-to-text services you choose.
+
+**[Disclaimer](DISCLAIMER.md)** &nbsp;·&nbsp; **[Terms of Use](TERMS.md)** &nbsp;·&nbsp; **[Privacy Policy](PRIVACY.md)**
+
+## Credits
+
+Made by **Davon Khoo** (KHOO LAY YANG) &nbsp;·&nbsp; [www.dkly.net](https://www.dkly.net) &nbsp;·&nbsp; [Project page](https://www.dkly.net/projects/9)
+
+Thanks to the [LINUX DO](https://linux.do/) community for an open and friendly place to talk about technology.
