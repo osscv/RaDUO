@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_raduo import Case, r, silence, speech, words  # noqa: E402
+from test_raduo import (Case, FakeModels, listen, r, silence,  # noqa: E402
+                        speech, words)
 
 try:
     import tkinter
@@ -168,6 +169,108 @@ esac
         self.wait(lambda: not app.busy and self.rows())
         self.assertEqual(self.rows()[0]["text"], words(0, 12))
         self.assertEqual(len(app.voice_tree.get_children()), 1)
+
+    def test_read_sentences_aloud(self):
+        app = self.app
+        app.nb.select("voice")
+        self.wait(lambda: app.mics)
+        app.voice_view.set("read")
+        app._show_voice_view()
+        first = app.sentence.get()
+        self.assertEqual(first, app.sentences[0])
+        app.toggle_mic()
+        self.wait(lambda: app.mic and app.mic.seconds > 3)
+        app.voice_view.set("free")            # not while recording
+        app._show_voice_view()
+        self.assertEqual(app.voice_view.get(), "read")
+        app.toggle_mic()
+        self.wait(lambda: not app.busy and self.rows())
+        row = self.rows()[0]
+        self.assertEqual((row["text"], row["reviewed"], row["asr_lang"]),
+                         (first, True, "en"))
+        self.assertEqual(app.sentence.get(), app.sentences[1])
+        self.assertIn("1 of 40", app.sentence_count.get())
+        self.assertEqual(FakeModels.calls, [])
+        app._shutdown()                       # writes the waiting tables
+        self.assertIn(first, (self.dir / "data" / "metadata.csv").read_text(
+            encoding="utf-8-sig"))
+
+    def test_listen_with_the_keyboard(self):
+        app, begun = self.app, []
+        out = self.dir / "data"
+        (out / "audio").mkdir(parents=True)
+        rows = []
+        for n in (2, 1):                      # the last line is shown first
+            r.write_wav(out / f"audio/c{n}.wav", speech(0, 6))
+            rows.append({"id": f"c{n}", "audio_path": f"audio/c{n}.wav",
+                         "station_id": "radio1", "station_name": "Radio 1",
+                         "station_language": "english", "status": "ok",
+                         "keep": True, "text": words(0, 6), "duration_sec": 3,
+                         "recorded_at_utc": f"2026-01-0{3 - n}T00:00:00",
+                         "words_json": r.save_word_timings(out, f"c{n}", [
+                             {"word": w, "start": a, "end": b}
+                             for w, a, b in listen(speech(0, 6))])})
+        (out / "metadata.jsonl").write_text(
+            "".join(r.json.dumps(row) + "\n" for row in rows))
+        app.player._start = lambda path: begun.append(r._wav_duration(path))
+        app.player._stop = lambda: None
+        app.nb.select("transcripts")
+        app.tr_tree.selection_set(app.tr_tree.get_children()[0])
+        app.root.update()
+        self.assertEqual(str(app.play_btn.cget("state")), "normal")
+        app.tr_tree.focus_force()
+        app.root.update()
+        app.tr_tree.event_generate("<space>")
+        self.wait(lambda: app.player.position > 0.6)
+        lit = app.detail_text.tag_ranges("now")
+        self.assertEqual(app.detail_text.get(*lit), "word01")
+        app._seek(2.5)
+        self.assertGreater(app.player.position, 2.4)
+        self.wait(lambda: not app.player.playing)
+        self.assertEqual(app.play_btn.cget("text"), "Play")
+        app.auto_play.set(True)
+        app.tr_tree.event_generate("<Return>")
+        self.wait(lambda: app.heard["id"] == "c2" and app.player.playing)
+        app.tr_tree.event_generate("<Delete>")
+        app.root.update()
+        state = {row["id"]: (row.get("reviewed"), row["keep"])
+                 for row in self.rows()}
+        self.assertEqual(state, {"c1": (True, True), "c2": (True, False)})
+        self.assertEqual(len(begun), 3)
+
+    def test_get_the_free_model(self):
+        app, asked = self.app, []
+
+        def fake(name, progress, stop):
+            asked.append(name)
+            progress(5, 10)
+
+        app.nb.select("home")
+        with mock.patch.object(r, "get_local_model", fake), \
+                mock.patch.object(r, "install_local_engine"), \
+                mock.patch.object(r, "local_model_problem",
+                                  lambda name: "" if asked else "missing"):
+            def press(window):
+                """Choose the smallest size and press the button."""
+                app.root.update()
+                frame = window.winfo_children()[0]
+                choice = next(w for w in frame.winfo_children()
+                              if w.winfo_class() == "TRadiobutton")
+                choice.invoke()
+                button = frame.winfo_children()[-1].winfo_children()[0]
+                self.assertEqual(button.cget("text"), "Download and use")
+                button.invoke()
+
+            with mock.patch.object(app.root, "wait_window", press):
+                app.get_free_model()
+            self.wait(lambda: app._active_profile()["kind"] == "local")
+            self.assertEqual(asked, ["base"])
+            mine = [p for p in r.load_profiles(self.models)
+                    if p["kind"] == "local"]
+            self.assertEqual([p["model"] for p in mine], ["base"])
+            app.nb.select("models")
+            app.root.update()
+        self.assertEqual(self.said, [])
 
     def test_import_compare_and_approve(self):
         app = self.app

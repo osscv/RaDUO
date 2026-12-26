@@ -66,9 +66,11 @@ import base64
 import codecs
 import csv
 import hashlib
+import importlib.util
 import json
 import math
 import os
+import platform
 import queue
 import random
 import re
@@ -76,9 +78,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
+import types
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -128,6 +132,7 @@ USER_AGENT = (
 # Keeping this unset avoids embedding a project-specific endpoint in the code.
 DEFAULT_API = os.environ.get("RADUO_STT_API", "").strip()
 DEFAULT_MODEL = "qwen3-asr"
+LOCAL_ENDPOINT = "this computer"          # the address of the free local model
 
 # (weight, min_seconds, max_seconds) -- random segment-length distribution
 DEFAULT_LENGTH_BUCKETS = [
@@ -172,6 +177,19 @@ def legal_text(name: str) -> str:
     return "\n".join(lines)
 
 
+def user_data_dir() -> Path:
+    """Where downloads are kept, so that they survive a new RaDUO version."""
+    if os.environ.get("RADUO_HOME"):
+        return Path(os.environ["RADUO_HOME"])
+    if sys.platform.startswith("win"):
+        return Path(os.environ.get("LOCALAPPDATA")
+                    or Path.home() / "AppData/Local") / "RaDUO"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/RaDUO"
+    return Path(os.environ.get("XDG_DATA_HOME")
+                or Path.home() / ".local/share") / "raduo"
+
+
 def find_ffmpeg(name: str = "ffmpeg") -> str:
     """Path of ffmpeg, or ''. Looks next to the program before giving up."""
     found = shutil.which(name)
@@ -184,7 +202,8 @@ def find_ffmpeg(name: str = "ffmpeg") -> str:
     exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
     home = Path(sys.executable if getattr(sys, "frozen", False)
                 else __file__).resolve().parent
-    places = [home / exe, home / "ffmpeg" / exe, home / "ffmpeg" / "bin" / exe]
+    places = [home / exe, home / "ffmpeg" / exe, home / "ffmpeg" / "bin" / exe,
+              user_data_dir() / "ffmpeg" / exe]
     if sys.platform.startswith("win"):
         # winget changes PATH only for programs started afterwards
         winget = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet"
@@ -619,8 +638,24 @@ def filter_stations(stations: list, only=None, exclude=None) -> list:
 DEFAULT_MODELS_FILE = f"{DEFAULT_SOURCE_DIR}/models.json"
 
 
+def local_profile(model: str = "small") -> dict:
+    """The free model that runs on this computer."""
+    return {
+        "id": "local-whisper",
+        "label": "Whisper on this computer (free)",
+        "kind": "local",
+        "endpoint": LOCAL_ENDPOINT,
+        "model": model,
+        "token": "",
+        "token_env": "",
+        "fallbacks": [],
+        "notes": "Free. No API key, and the audio stays on this computer.",
+    }
+
+
 def builtin_profiles() -> list:
     return [
+        local_profile(),
         {
             "id": "qwen-local",
             "label": "Qwen3-ASR (self-hosted)",
@@ -765,7 +800,7 @@ def normalize_profiles(entries, source: str = "profiles") -> list:
 
         kind = _profile_text(entry.get("kind")).lower()
         if kind not in ("openai", "elevenlabs", "revolab", "deepgram",
-                        "inworld"):
+                        "inworld", "local"):
             if kind:
                 log(f"{source}: '{label}' has unknown protocol '{kind}'; "
                     "using openai")
@@ -1884,6 +1919,7 @@ BACKEND_KINDS = {
     "revolab": "revolab",
     "deepgram": "deepgram",
     "inworld": "inworld",
+    "local": "local",
 }
 
 # Providers that bill per request, so a run says so before it starts
@@ -1896,6 +1932,7 @@ PROTOCOL_DEFAULTS = {
     "revolab": (REVOLAB_STT_URL, REVOLAB_DEFAULT_MODEL, REVOLAB_KEY_ENV),
     "deepgram": (DEEPGRAM_STT_URL, DEEPGRAM_DEFAULT_MODEL, DEEPGRAM_KEY_ENV),
     "inworld": (INWORLD_STT_URL, INWORLD_DEFAULT_MODEL, INWORLD_KEY_ENV),
+    "local": (LOCAL_ENDPOINT, "small", ""),
 }
 
 
@@ -1921,6 +1958,9 @@ def backend_model(args) -> str:
     if kind == "inworld":
         model = getattr(args, "inworld_model", "") or getattr(args, "model", "")
         return model if model.startswith("inworld/") else INWORLD_DEFAULT_MODEL
+    if kind == "local":
+        model = getattr(args, "model", "")
+        return model if model in LOCAL_MODELS else "small"
     return getattr(args, "model", "") or DEFAULT_MODEL
 
 
@@ -2916,6 +2956,337 @@ def _transcribe_inworld(path: Path, args, session: requests.Session) -> dict:
     }
 
 
+# --------------------------------------------------------------------------
+# free downloads: a speech model for this computer, and FFmpeg
+#
+# Every file is pinned to one version and checked against its SHA-256 before
+# it is used, so a changed or damaged download is never opened.
+# --------------------------------------------------------------------------
+class Cancelled(RuntimeError):
+    """The user pressed Cancel."""
+
+
+def fetch_file(url: str, dest: Path, size: int, sha256: str,
+               progress=None, stop=None) -> None:
+    """Download one file; a second try continues where the first one ended."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    have = part.stat().st_size if part.is_file() else 0
+    if have > size:
+        have = 0
+    if shutil.disk_usage(dest.parent).free < size - have + 50_000_000:
+        raise RuntimeError(f"not enough free disk space for {size / 1e6:,.0f} MB")
+    if have < size:
+        headers = {"Accept-Encoding": "identity"}
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        with requests.get(url, stream=True, timeout=(15, 60),
+                          headers=headers) as reply:
+            if reply.status_code >= 400:
+                raise RuntimeError(f"HTTP {reply.status_code} from "
+                                   f"{urllib.parse.urlparse(url).hostname}")
+            if reply.status_code != 206:
+                have = 0                      # the server starts from the top
+            with part.open("ab" if have else "wb") as fh:
+                for block in reply.iter_content(1 << 18):
+                    if stop is not None and stop.is_set():
+                        raise Cancelled("cancelled")
+                    fh.write(block)
+                    have += len(block)
+                    if progress:
+                        progress(have)
+    digest = hashlib.sha256()
+    with part.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != sha256:
+        if have >= size:
+            part.unlink(missing_ok=True)
+        raise RuntimeError(f"{dest.name} did not arrive complete; try again")
+    os.replace(part, dest)
+
+
+_WHISPER_WORDS = {
+    "tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106"
+                                "a12c99513ab30df4a0d47fa6cb6fd0ab"),
+    "vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993"
+                               "f986dbc4bb34cf27f951e34a1e453913"),
+}
+LOCAL_MODELS = {
+    "base": {
+        "title": "Quick", "note": "Fast on any computer, but makes more "
+                                  "mistakes. Good for a first try.",
+        "repo": "Systran/faster-whisper-base",
+        "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+        "files": {
+            "config.json": (2309, "56a6d8110d311f19c8f0471e562832c7"
+                                  "527f146b567275bfca59fcf7c184da9a"),
+            "model.bin": (145217532, "d01c3014881c9c6f3133c182f3d2887e"
+                                     "b6ca1c789a7538c5c007196857a0a6a9"),
+            **_WHISPER_WORDS},
+    },
+    "small": {
+        "title": "Balanced", "note": "The best choice for most computers.",
+        "repo": "Systran/faster-whisper-small",
+        "revision": "536b0662742c02347bc0e980a01041f333bce120",
+        "files": {
+            "config.json": (2370, "b55496ac7940a7ae47d2c01eab40edfd"
+                                  "8701feec1229d9cce3b40014383fb828"),
+            "model.bin": (483546902, "3e305921506d8872816023e4c273e75d"
+                                     "2419fb89b24da97b4fe7bce14170d671"),
+            **_WHISPER_WORDS},
+    },
+    "large-v3-turbo": {
+        "title": "Accurate", "note": "The most accurate, and the only one that "
+                                     "knows Cantonese. Slow without a fast "
+                                     "processor.",
+        "repo": "dropbox-dash/faster-whisper-large-v3-turbo",
+        "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "files": {
+            "config.json": (2263, "b0253ea6c0d3bea6b1e19e91a02acfd3"
+                                  "b53f4467362efcb5a3e6b16c9b3a9b7e"),
+            "preprocessor_config.json": (
+                340, "7ccc62c6f2765af1f3b46c00c9b58944"
+                     "26835a05021c8b9c01eecb6dfb542711"),
+            "tokenizer.json": (2710337, "297b13372ac43916285644fb9687add3"
+                                        "cc62ee2a1adb60da3dc25cc94c1871fd"),
+            "vocabulary.json": (1068114, "c69260f2ab26d659b7c398f9a2b2b48e"
+                                         "d0df16c3b47d7326782fd9cba71690c1"),
+            "model.bin": (1617884929, "e76620f83d5f5b69efd3d87e3dc180c1"
+                                      "bd21df9fbebacfd4335e5e1efcc018da")},
+    },
+}
+LOCAL_PACKAGE = "faster-whisper"          # what runs these models
+
+
+def local_model_dir(name: str) -> Path:
+    return user_data_dir() / "models" / f"whisper-{name}"
+
+
+def local_model_size(name: str) -> int:
+    return sum(size for size, _ in LOCAL_MODELS[name]["files"].values())
+
+
+def local_model_downloaded(name: str) -> bool:
+    folder = local_model_dir(name)
+    return all((folder / file).is_file()
+               and (folder / file).stat().st_size == size
+               for file, (size, _) in LOCAL_MODELS[name]["files"].items())
+
+
+def local_engine_installed() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def local_model_problem(name: str) -> str:
+    """Why the local model cannot be used yet, or ''."""
+    if not local_model_downloaded(name):
+        return "the free model has not been downloaded yet"
+    if not local_engine_installed():
+        return f"the package {LOCAL_PACKAGE} is not installed"
+    return ""
+
+
+def install_local_engine() -> None:
+    """Add the package that runs the model; the Windows program has it."""
+    if local_engine_installed():
+        return
+    if getattr(sys, "frozen", False):
+        raise RuntimeError("this copy of RaDUO was built without the free model")
+    log(f"installing {LOCAL_PACKAGE}...")
+    done = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+         "-q", LOCAL_PACKAGE], capture_output=True, text=True, errors="replace",
+        **HIDDEN)
+    importlib.invalidate_caches()
+    if done.returncode or not local_engine_installed():
+        log(f"pip: {done.stderr.strip()[-600:]}")
+        raise RuntimeError(f"{LOCAL_PACKAGE} could not be installed. Run "
+                           f"\"pip install {LOCAL_PACKAGE}\" yourself; the "
+                           "Activity log has the details")
+
+
+def get_local_model(name: str, progress=None, stop=None) -> None:
+    """Download one of LOCAL_MODELS. progress(bytes done, bytes in total)."""
+    info, folder = LOCAL_MODELS[name], local_model_dir(name)
+    total, before = local_model_size(name), 0
+    for file, (size, sha256) in info["files"].items():
+        dest = folder / file
+        if not (dest.is_file() and dest.stat().st_size == size):
+            fetch_file(f"https://huggingface.co/{info['repo']}/resolve/"
+                       f"{info['revision']}/{file}", dest, size, sha256,
+                       progress and (lambda n, b=before: progress(b + n, total)),
+                       stop)
+        before += size
+        if progress:
+            progress(before, total)
+
+
+_LOCAL_LOCK = threading.Lock()            # one clip at a time uses every core
+_LOCAL_LOADED: dict = {}                  # the model kept in memory
+
+
+def _load_local_model(name: str):
+    if name not in _LOCAL_LOADED:
+        # PyAV only reads audio files, which FFmpeg does here, so the Windows
+        # program leaves it out
+        if "av" not in sys.modules and importlib.util.find_spec("av") is None:
+            sys.modules["av"] = types.ModuleType("av")
+        from faster_whisper import WhisperModel
+        _LOCAL_LOADED.clear()             # the old one would keep its memory
+        _LOCAL_LOADED[name] = WhisperModel(
+            str(local_model_dir(name)), device=os.environ.get(
+                "RADUO_DEVICE", "cpu"), compute_type="int8",
+            cpu_threads=max(1, min(8, os.cpu_count() or 4)))
+    return _LOCAL_LOADED[name]
+
+
+def _transcribe_local(path: Path, args) -> dict:
+    """Whisper on this computer: no key, no cost, nothing is uploaded."""
+    name = backend_model(args)
+    problem = local_model_problem(name)
+    if problem:
+        raise RuntimeError(problem)
+    import numpy
+    with wave.open(str(path), "rb") as wf:
+        pcm = wf.readframes(wf.getnframes())
+    audio = numpy.frombuffer(pcm, numpy.int16).astype(numpy.float32) / 32768
+    wants_words = word_timestamp_mode(args) != "off"
+    with _LOCAL_LOCK:
+        model = _load_local_model(name)
+        language = norm_lang(getattr(args, "send_language", "auto") or "auto")
+        parts, info = model.transcribe(
+            audio, beam_size=2, word_timestamps=wants_words,
+            condition_on_previous_text=False,
+            language=language if language in model.supported_languages else None)
+        parts = list(parts)               # this is what does the work
+    # Whisper writes Chinese without spaces between its parts
+    text = "".join(part.text for part in parts).strip()
+    words = normalize_word_timings([
+        {"word": word.word, "start": word.start, "end": word.end}
+        for part in parts for word in part.words or []])
+    return {
+        "text": text,
+        "lang": info.language if text else "",
+        "lang_prob": info.language_probability if text else None,
+        "provider_duration_sec": len(pcm) / BYTES_PER_SEC,
+        "words": words or None,
+        "n_words_timed": len(words),
+        "word_timing_status": ("available" if words else "not_returned"
+                               if wants_words else "not_requested"),
+        "word_timing_mode": "provider",
+        "word_timing_source": "faster-whisper" if words else "",
+        "timestamp_request_fallback": False,
+        "backend": "local",
+        "model": f"whisper-{name}",
+        "endpoint": LOCAL_ENDPOINT,
+    }
+
+
+# FFmpeg as packaged by the imageio-ffmpeg project on PyPI
+_FFMPEG_FILES = "https://files.pythonhosted.org/packages/"
+FFMPEG_BUILDS = {
+    ("win", "amd64"): (
+        "d9/07/73b19acba7237928a8199c5526d9370b842bf51db457c4cbe835d7d2b9cd/"
+        "imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl", 38893844,
+        "c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7"),
+    ("win", "arm64"): (
+        "7f/d3/577da0f5ad1f7baec1e7c2052bf6a837de4799b634754a36374348da0184/"
+        "imageio_ffmpeg-0.8.2-py3-none-win_arm64.whl", 37500044,
+        "bfff5584740caa1e84375f53d3e7dc2dd12051d5c56e3bc3611c76c6e2300c76"),
+    ("darwin", "arm64"): (
+        "dc/4d/6dd3d55215c69761ffcdd5042ac761cc8b70f2777f363e0e7850336523d0/"
+        "imageio_ffmpeg-0.8.2-py3-none-macosx_12_0_arm64.whl", 22625837,
+        "113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3"),
+    ("darwin", "amd64"): (
+        "9a/ba/3fec33193ac1ac28eb1a096d753955fa1db6cb09affc9eb935f3f6abbb2f/"
+        "imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl", 26974745,
+        "f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5"),
+    ("linux", "amd64"): (
+        "5d/14/3b70aad546d18016d41ab45f41046ea0ab857a9b353fdf12f3f07a7a6f15/"
+        "imageio_ffmpeg-0.8.2-py3-none-manylinux_2_28_x86_64.whl", 67998765,
+        "4749aa8d7c46c0c194373e97d0dba0b8cee66cd1c4fcea84a91ac37d46f79dc1"),
+    ("linux", "arm64"): (
+        "1f/bb/215ed2738b3bc7ecfd2021d6017fcecfdd596615ff2ee4316e04ddd34868/"
+        "imageio_ffmpeg-0.8.2-py3-none-manylinux_2_28_aarch64.whl", 60956994,
+        "adc2265a001ea60b92b11898c01e47a4d1f3ff8443d7d5992c8e907dbfe8da92"),
+}
+
+
+def ffmpeg_build():
+    """The (address, size, checksum) that fits this computer, or None."""
+    system = "win" if sys.platform.startswith("win") else sys.platform
+    machine = {"x86_64": "amd64", "aarch64": "arm64"}.get(
+        platform.machine().lower(), platform.machine().lower())
+    return FFMPEG_BUILDS.get((system, machine))
+
+
+def get_ffmpeg(progress=None, stop=None) -> str:
+    """Download FFmpeg into the user's own folder; no administrator needed."""
+    build = ffmpeg_build()
+    if not build:
+        raise RuntimeError("there is no FFmpeg download for this computer")
+    address, size, sha256 = build
+    folder = user_data_dir() / "ffmpeg"
+    pack = folder / "ffmpeg.zip"
+    fetch_file(_FFMPEG_FILES + address, pack, size, sha256,
+               progress and (lambda n: progress(n, size)), stop)
+    target = folder / ("ffmpeg.exe" if sys.platform.startswith("win")
+                       else "ffmpeg")
+    fresh = folder / ("new-" + target.name)
+    with zipfile.ZipFile(pack) as archive:
+        name = next(n for n in archive.namelist() if "/binaries/ffmpeg-" in n)
+        with archive.open(name) as src, fresh.open("wb") as out:
+            shutil.copyfileobj(src, out)
+    pack.unlink()
+    fresh.chmod(0o755)
+    done = subprocess.run([str(fresh), "-version"], capture_output=True,
+                          timeout=60, **HIDDEN)
+    if done.returncode:
+        raise RuntimeError("the downloaded FFmpeg does not run on this computer")
+    os.replace(fresh, target)
+    return str(target)
+
+
+def _console_progress(what: str):
+    """progress() for the command line: one line per tenth."""
+    seen = [-1]
+
+    def show(done: int, total: int) -> None:
+        if done * 10 // total > seen[0]:
+            seen[0] = done * 10 // total
+            log(f"{what}: {done / 1e6:,.0f} of {total / 1e6:,.0f} MB")
+    return show
+
+
+def cmd_get_model(args) -> int:
+    """Download the free speech-to-text model."""
+    try:
+        install_local_engine()
+        get_local_model(args.size, _console_progress(f"whisper-{args.size}"))
+    except (OSError, RuntimeError, requests.RequestException) as exc:
+        log(f"could not get the model: {exc}")
+        return 1
+    log(f"ready in {local_model_dir(args.size)}; use it with --backend local "
+        f"--model {args.size}")
+    return 0
+
+
+def cmd_get_ffmpeg(args) -> int:
+    """Download FFmpeg for this user."""
+    found = find_ffmpeg(args.ffmpeg)
+    if found:
+        log(f"FFmpeg is already there: {found}")
+        return 0
+    try:
+        log(f"FFmpeg is ready: {get_ffmpeg(_console_progress('FFmpeg'))}")
+    except (OSError, RuntimeError, zipfile.BadZipFile,
+            subprocess.SubprocessError, requests.RequestException) as exc:
+        log(f"could not get FFmpeg: {exc}")
+        return 1
+    return 0
+
+
 def transcribe(path: Path, args, session: requests.Session) -> dict:
     kind = backend_kind(args)
     if kind == "elevenlabs":
@@ -2926,6 +3297,8 @@ def transcribe(path: Path, args, session: requests.Session) -> dict:
         return _transcribe_deepgram(path, args, session)
     if kind == "inworld":
         return _transcribe_inworld(path, args, session)
+    if kind == "local":
+        return _transcribe_local(path, args)
     return _transcribe_openai(path, args, session)
 
 
@@ -3070,6 +3443,8 @@ def gateway_unusable_reason(args) -> str:
     kind = backend_kind(args)
     if kind in GENERIC_BACKENDS and not getattr(args, "api", ""):
         return "no endpoint is set"
+    if kind == "local":
+        return local_model_problem(backend_model(args))
     provider = METERED_PROTOCOLS.get(kind)
     if provider and not resolve_token(args):
         parked = key_wait_summary(args)
@@ -3102,9 +3477,9 @@ def pick_ready_profile(args):
 
 
 NO_MODEL_HELP = (
-    "no speech-to-text model is ready. Set one key, for example "
-    "OPENROUTER_API_KEY, DEEPGRAM_API_KEY or ELEVENLABS_API_KEY, or add a "
-    "model on the Models page of the app, then choose it with --profile")
+    "no speech-to-text model is ready. Run \"get-model\" for the free one that "
+    "works on this computer, or set a key, for example OPENROUTER_API_KEY, "
+    "DEEPGRAM_API_KEY or ELEVENLABS_API_KEY")
 
 
 def chain_usability(args, station: Station = None) -> dict:
@@ -6112,6 +6487,9 @@ AUDIO_FILE_TYPES = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus",
                     ".wma", ".webm", ".mp4", ".mkv", ".mov", ".amr", ".3gp")
 
 
+READ_ALOUD = "read aloud"                 # "source" of a sentence that was read
+
+
 def own_station(name: str = "", language: str = "unknown") -> Station:
     name = (name or "").strip() or "My voice"
     sid = OWN_STATION_ID
@@ -6328,6 +6706,88 @@ def add_own_audio(args, pcm: bytes, station: Station, source: str,
         release_dataset_lock(lock)
 
 
+def take_problem(pcm: bytes) -> str:
+    """Why a recorded sentence should be read again, or ''."""
+    if len(pcm) < BYTES_PER_SEC * 0.6:
+        return "That was too short. Press Record, read the sentence, then stop."
+    facts = analyze_pcm(pcm)
+    if facts["voiced_ratio"] < 0.05:
+        return "Nothing could be heard. Is the right microphone selected?"
+    if facts["clipping_ratio"] > 0.01:
+        return ("That was too loud and is distorted. Move away from the "
+                "microphone a little and read it again.")
+    return ""
+
+
+def trim_silence(pcm: bytes, keep: float = 0.25) -> bytes:
+    """Drop the quiet start and end, except for `keep` seconds of each."""
+    levels = frame_levels(pcm)
+    loud = [n for n, level in enumerate(levels) if level >= SILENCE_RMS]
+    if not loud:
+        return pcm
+    step = len(pcm) / len(levels)
+    pad = keep * BYTES_PER_SEC
+    first = max(0, int((loud[0] * step - pad) // SAMPLE_WIDTH) * SAMPLE_WIDTH)
+    last = int(((loud[-1] + 1) * step + pad) // SAMPLE_WIDTH) * SAMPLE_WIDTH
+    return pcm[first:last]
+
+
+def add_read_sentence(args, pcm: bytes, station: Station, text: str) -> dict:
+    """Save a sentence that was read aloud. Its text is known, so no model is
+    asked and the clip is approved straight away."""
+    outdir = Path(args.outdir)
+    args._outdir = outdir
+    args.resume = False
+    args.drop_empty = False
+    lock = acquire_dataset_lock(outdir, "adding a sentence you read")
+    try:
+        state = RunState(float("inf"), outdir)
+        prime_from_manifest(state, args)
+        folder = outdir / "audio" / station.id
+        folder.mkdir(parents=True, exist_ok=True)
+        pcm = trim_silence(pcm)
+        seq, now = state.next_seq(station.id), utcnow()
+        path = folder / (f"{station.id}__{now.strftime('%Y%m%dT%H%M%SZ')}__"
+                         f"{seq:05d}.wav")
+        write_wav(path, pcm)
+        code = norm_lang(station.language) if station.language != "unknown" else ""
+        row = build_row(
+            Segment(station=station, path=path, seq=seq,
+                    duration=len(pcm) / BYTES_PER_SEC,
+                    started_at=now.isoformat(timespec="seconds").replace(
+                        "+00:00", "Z"),
+                    features={**analyze_pcm(pcm), "source": READ_ALOUD}),
+            {"text": text, "lang": code, "backend": READ_ALOUD,
+             "model": "none", "word_timing_status": "not_requested"},
+            "", args, 0.0)
+        row.update(reviewed=True, note="", transcript_issue="")
+        older = {r["id"]: {"keep": False, "note": "replaced by a newer take"}
+                 for r in dedupe_rows(read_manifest(outdir / "metadata.jsonl"))
+                 if r.get("source") == READ_ALOUD and r.get("keep")
+                 and r.get("station_id") == station.id
+                 and r.get("text") == text}
+        state.persist_pending(row)
+        if older:
+            update_manifest_rows(outdir, older)
+        return row
+    finally:
+        release_dataset_lock(lock)
+
+
+def read_sentence_file(path: Path) -> list:
+    """One sentence per line; long lines and repeats are left out."""
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "utf-16" if raw[:2] in (
+            b"\xff\xfe", b"\xfe\xff") else "gb18030", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    lines = (re.sub(r"\s+", " ", line).strip() for line in text.splitlines())
+    return list(dict.fromkeys(line for line in lines if 1 < len(line) <= 300))
+
+
 def cmd_record(args) -> int:
     """Record the microphone and add the take to the dataset."""
     if args.list_devices:
@@ -6444,7 +6904,7 @@ def training_files() -> Path:
 
 
 def is_own_voice(row: dict) -> bool:
-    return row.get("source") in ("microphone", "file")
+    return row.get("source") in ("microphone", "file", READ_ALOUD)
 
 
 def word_positions(text: str, words: list):
@@ -6708,8 +7168,9 @@ START
   macOS, Linux   sh start_training.sh
   Python 3.10 or newer is needed. Everything else is installed on the first
   run (2 to 6 GB) into the .venv folder next to this one. An NVIDIA graphics
-  card is strongly recommended; without one, copy this folder to a computer or
-  cloud notebook that has one. It holds everything that is needed.
+  card is strongly recommended. Without one, train for free on Google Colab:
+  in RaDUO choose Train a model, More ways to train. This folder also holds
+  everything that is needed on any other computer.
 
 {how}
 WHEN IT IS DONE
@@ -6761,6 +7222,21 @@ TTS_FORMATS = """  wavs/ + metadata.csv  the LJSpeech layout (name|text|text) th
                         The clips are 16 kHz mono.
   azure-custom-*        Azure custom voice, if you asked for it
 """
+
+
+def copy_training_scripts(folder: Path, kind: str) -> None:
+    here = training_files()
+    for source, target in (("run.py", "run.py"),
+                           (f"train_{kind}.py", "train.py"),
+                           (f"use_{kind}.py", "use.py"),
+                           (f"requirements-{kind}.txt", "requirements.txt")):
+        shutil.copyfile(here / source, folder / target)
+    for name, script in (("start_training", "train.py"),
+                         ("use_model", "use.py")):
+        (folder / f"{name}.bat").write_bytes(
+            LAUNCH_BAT.format(script=script).encode("ascii"))
+        (folder / f"{name}.sh").write_bytes(
+            LAUNCH_SH.format(script=script).encode("ascii"))
 
 
 def write_training_folder(outdir: Path, folder: Path, kind: str, pieces: list,
@@ -6838,19 +7314,7 @@ def write_training_folder(outdir: Path, folder: Path, kind: str, pieces: list,
                 text = c["text"].replace("|", " ")
                 fh.write(f"{Path(c['file']).stem}|{text}|{text}\n")
 
-    here = training_files()
-    for source, target in (("run.py", "run.py"),
-                           (f"train_{kind}.py", "train.py"),
-                           (f"use_{kind}.py", "use.py"),
-                           (f"requirements-{kind}.txt", "requirements.txt")):
-        shutil.copyfile(here / source, folder / target)
-    for name, script in (("start_training", "train.py"),
-                         ("use_model", "use.py")):
-        (folder / f"{name}.bat").write_bytes(
-            LAUNCH_BAT.format(script=script).encode("ascii"))
-        (folder / f"{name}.sh").write_bytes(
-            LAUNCH_SH.format(script=script).encode("ascii"))
-
+    copy_training_scripts(folder, kind)
     zips = write_azure_zips(folder, kind, clips) if azure else []
     seconds = sum(c["duration"] for c in clips)
     summary = {"kind": kind, "made_at": utcnow().isoformat(),
@@ -6876,6 +7340,55 @@ def write_training_folder(outdir: Path, folder: Path, kind: str, pieces: list,
 def training_folder(args) -> Path:
     return Path(getattr(args, "folder", "") or
                 Path(args.outdir) / "training" / args.kind)
+
+
+COLAB_URL = ("https://colab.research.google.com/github/osscv/RaDUO/blob/main/"
+             "training/RaDUO_training.ipynb")
+
+
+def pack_training_folder(folder: Path) -> Path:
+    """One .zip with everything the cloud notebook needs."""
+    target = folder.parent / f"raduo-{folder.name}-training.zip"
+    part = target.with_name(target.name + ".part")
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for path in sorted(folder.rglob("*")):
+            inside = path.relative_to(folder)
+            if path.is_file() and not inside.parts[0].startswith(
+                    ("my-model", "azure-custom-", "__pycache__")):
+                z.write(path, inside)
+    os.replace(part, target)
+    return target
+
+
+# what a finished model consists of; programs and pickles are not among them
+MODEL_FILE_TYPES = {".json", ".safetensors", ".txt", ".model", ".wav", ".npy",
+                    ".jinja"}
+
+
+def unpack_model(pack: Path, folder: Path) -> Path:
+    """Put a model that was trained elsewhere into a training folder."""
+    fresh, target = folder / "my-model-new", folder / "my-model"
+    with zipfile.ZipFile(pack) as z:
+        names = [n for n in z.namelist() if not n.endswith("/")]
+        root = min((n[:-len("config.json")] for n in names
+                    if n == "config.json" or n.endswith("/config.json")),
+                   key=len, default=None)
+        if root is None or f"{root}model.safetensors" not in names:
+            raise RuntimeError(f"{pack.name} does not contain a trained model")
+        shutil.rmtree(fresh, ignore_errors=True)
+        fresh.mkdir(parents=True)
+        for name in names:
+            inside = name[len(root):]
+            # only plain files of the model itself, so no path can lead outside
+            if (name.startswith(root) and inside == Path(inside).name
+                    and "\\" not in inside and ":" not in inside
+                    and Path(inside).suffix.lower() in MODEL_FILE_TYPES):
+                with z.open(name) as src, (fresh / inside).open("wb") as out:
+                    shutil.copyfileobj(src, out)
+    if target.exists():
+        target.rename(folder / f"my-model-{datetime.now():%Y%m%d-%H%M%S}")
+    fresh.rename(target)
+    return target
 
 
 def cmd_prepare(args) -> int:
@@ -6921,7 +7434,11 @@ def cmd_prepare(args) -> int:
     advice = training_advice(args.kind, summary["seconds"])
     if advice:
         log(advice)
-    log(f"next: train {args.kind}")
+    if args.zip:
+        log(f"packed as {pack_training_folder(folder)}")
+        log(f"next: open {COLAB_URL}")
+    else:
+        log(f"next: train {args.kind}")
     return 0
 
 
@@ -9878,6 +10395,7 @@ class Look:
                      relief="raised")
         st.configure("TileValue.TLabel", font=self.font(6, "bold"))
         st.configure("Hero.TLabel", font=self.font(18, "bold"))
+        st.configure("Read.TLabel", font=self.font(8))
         st.configure("TLabelframe", bordercolor=c["border"], borderwidth=1,
                      relief="solid")
         st.configure("TLabelframe.Label", foreground=c["text"],
@@ -10218,6 +10736,307 @@ def transcript_line(row: dict) -> str:
         return text[:200]
     return ("(no usable audio)" if row.get("transcript_issue") == "no_audio"
             else "(no speech)")
+
+
+class Player:
+    """Plays a clip from any point with what the computer already has."""
+
+    def __init__(self, ffmpeg: str = "ffmpeg"):
+        self.ffmpeg = ffmpeg
+        self.pcm, self.at, self.speed = b"", 0.0, 1.0
+        self.started = None                   # when the sound began, or None
+        self.proc, self.folder, self.count = None, None, 0
+
+    @property
+    def length(self) -> float:
+        return len(self.pcm) / BYTES_PER_SEC
+
+    @property
+    def playing(self) -> bool:
+        return self.started is not None
+
+    @property
+    def position(self) -> float:
+        if self.started is None:
+            return self.at
+        return min(self.length, self.at + self.speed
+                   * (time.monotonic() - self.started))
+
+    def load(self, pcm: bytes) -> None:
+        self.pause()
+        self.pcm, self.at = pcm, 0.0
+
+    def play(self) -> None:
+        self.pause()
+        if self.at >= self.length - 0.05:
+            self.at = 0.0
+        piece = self.pcm[int(self.at * SAMPLE_RATE) * SAMPLE_WIDTH:]
+        if self.speed != 1:
+            piece = self._at_speed(piece)
+        if self.folder is None:
+            self.folder = Path(tempfile.mkdtemp(prefix="raduo-"))
+        self.count += 1
+        path = self.folder / f"{self.count}.wav"
+        write_wav(path, piece)
+        self._start(path)
+        self.started = time.monotonic()
+
+    def pause(self) -> None:
+        if self.started is not None:
+            self.at, self.started = self.position, None
+            self._stop()
+
+    def seek(self, seconds: float) -> None:
+        going = self.playing
+        self.pause()
+        self.at = max(0.0, min(self.length, seconds))
+        if going:
+            self.play()
+
+    def close(self) -> None:
+        self.pause()
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder = None
+
+    def _at_speed(self, pcm: bytes) -> bytes:
+        """Faster or slower without changing the pitch."""
+        raw = ["-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", str(CHANNELS)]
+        options = {k: v for k, v in HIDDEN.items() if k != "stdin"}
+        done = subprocess.run(
+            [self.ffmpeg, "-hide_banner", "-loglevel", "error", *raw, "-i", "-",
+             "-filter:a", f"atempo={self.speed}", *raw, "-"], input=pcm,
+            capture_output=True, **options)
+        if done.returncode or not done.stdout:
+            raise RuntimeError("FFmpeg could not change the speed")
+        return done.stdout
+
+    def _start(self, path: Path) -> None:
+        if sys.platform.startswith("win"):
+            import winsound
+            winsound.PlaySound(str(path), winsound.SND_FILENAME
+                               | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            return
+        for command in (["afplay"], ["paplay"], ["pw-play"], ["aplay", "-q"],
+                        ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]):
+            if shutil.which(command[0]):
+                self.proc = subprocess.Popen(
+                    [*command, str(path)], stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, env=outside_env(), **HIDDEN)
+                return
+        raise RuntimeError("no program that plays sound was found")
+
+    def _stop(self) -> None:
+        if sys.platform.startswith("win"):
+            import winsound
+            winsound.PlaySound(None, 0)
+        elif self.proc:
+            _kill(self.proc)
+            self.proc = None
+        for old in self.folder.glob("*.wav") if self.folder else ():
+            try:
+                old.unlink()
+            except OSError:
+                pass                          # Windows lets go of it later
+
+
+class Waveform:
+    """The sound of a clip as a picture; click it to hear that part."""
+
+    def __init__(self, parent, look: Look, height: int, on_seek):
+        import tkinter as tk
+        self.look, self.on_seek = look, on_seek
+        self.levels, self.length, self.at, self.message = [], 0.0, 0.0, ""
+        self.canvas = tk.Canvas(parent, height=look.px(height), width=10,
+                                highlightthickness=0, cursor="hand2")
+        self.canvas.bind("<Configure>", lambda e: self.redraw())
+        for event in ("<Button-1>", "<B1-Motion>"):
+            self.canvas.bind(event, self._click)
+        look.paint(lambda: (self.canvas.configure(background=UI["soft"]),
+                            self.redraw()))
+
+    def show(self, pcm: bytes, message: str = "") -> None:
+        samples = array.array("h")
+        samples.frombytes(pcm[:len(pcm) // SAMPLE_WIDTH * SAMPLE_WIDTH])
+        if sys.byteorder != "little":
+            samples.byteswap()
+        step = max(1, len(samples) // 1200)
+        peaks = [max(max(part), -min(part)) for part in (
+            samples[n:n + step] for n in range(0, len(samples), step))]
+        top = max(max(peaks, default=1), 1500)      # do not blow up silence
+        self.levels = [(peak / top) ** 0.7 for peak in peaks]
+        self.length, self.at = len(pcm) / BYTES_PER_SEC, 0.0
+        self.message = message
+        self.redraw()
+
+    def redraw(self) -> None:
+        c = self.canvas
+        c.delete("all")
+        wide, high = c.winfo_width(), c.winfo_height()
+        if wide < 20:
+            return
+        if not self.levels:
+            c.create_text(wide / 2, high / 2, text=self.message,
+                          fill=UI["muted"], font=self.look.font(-1))
+            return
+        bar, gap = self.look.px(2), max(1, self.look.px(1))
+        count = max(1, wide // (bar + gap))
+        middle, most = high / 2, high / 2 - self.look.px(3)
+        self.bars = []
+        for n in range(count):
+            lo = n * len(self.levels) // count
+            hi = max(lo + 1, (n + 1) * len(self.levels) // count)
+            tall = max(1.0, max(self.levels[lo:hi]) * most)
+            x = n * (bar + gap)
+            self.bars.append(c.create_rectangle(
+                x, middle - tall, x + bar, middle + tall, width=0))
+        self.lit = None
+        self.line = c.create_line(0, 0, 0, high, fill=UI["text"], width=gap)
+        self.move(self.at)
+
+    def move(self, seconds: float) -> None:
+        """Show how far the clip has been played."""
+        self.at = seconds
+        if not self.levels or self.canvas.winfo_width() < 20:
+            return
+        share = min(1.0, seconds / self.length) if self.length else 0.0
+        lit = round(share * len(self.bars))
+        if self.lit is None:
+            for n, item in enumerate(self.bars):
+                self.canvas.itemconfigure(
+                    item, fill=UI["accent" if n < lit else "faint"])
+        else:
+            for n in range(min(lit, self.lit), max(lit, self.lit)):
+                self.canvas.itemconfigure(
+                    self.bars[n], fill=UI["accent" if n < lit else "faint"])
+        self.lit = lit
+        x = share * self.canvas.winfo_width()
+        self.canvas.coords(self.line, x, 0, x, self.canvas.winfo_height())
+
+    def _click(self, event) -> None:
+        if self.levels:
+            share = min(1.0, max(0.0, event.x / self.canvas.winfo_width()))
+            self.on_seek(share * self.length)
+
+
+class FreeModelDialog:
+    """Choose which size of the free model to download."""
+
+    def __init__(self, parent, look: Look, current: str):
+        import tkinter as tk
+        from tkinter import ttk
+        self.result, px = None, look.px
+        self.top = tk.Toplevel(parent)
+        self.top.title("Free model on this computer")
+        self.top.transient(parent)
+        self.top.resizable(False, False)
+        frame = ttk.Frame(self.top, padding=px(18))
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Transcribe for free on this computer",
+                  style="Head.TLabel").pack(anchor="w")
+        ttk.Label(frame, style="Muted.TLabel", justify="left",
+                  wraplength=px(470), text=(
+                      "This downloads OpenAI's open Whisper model once. After "
+                      "that it needs no API key and no internet, and your audio "
+                      "is not sent to any service.")).pack(
+            anchor="w", pady=(px(4), px(12)))
+        self.size = tk.StringVar(value=current)
+        for name, info in LOCAL_MODELS.items():
+            there = local_model_downloaded(name)
+            ttk.Radiobutton(
+                frame, value=name, variable=self.size, command=self._named,
+                text=f"{info['title']}  ({'downloaded' if there else ''}"
+                     f"{'' if there else f'{local_model_size(name) / 1e6:,.0f} MB'}"
+                     ")").pack(anchor="w")
+            ttk.Label(frame, text=info["note"], style="Muted.TLabel",
+                      wraplength=px(440), justify="left").pack(
+                anchor="w", padx=(px(24), 0), pady=(0, px(8)))
+        row = ttk.Frame(frame)
+        row.pack(fill="x", pady=(px(8), 0))
+        self.button = ttk.Button(row, style="Accent.TButton", command=self._take)
+        self.button.pack(side="right")
+        ttk.Button(row, text="Cancel", command=self.top.destroy).pack(
+            side="right", padx=px(8))
+        self._named()
+        self.top.bind("<Escape>", lambda e: self.top.destroy())
+        self.top.grab_set()
+        parent.wait_window(self.top)
+
+    def _named(self):
+        self.button.configure(text="Use it" if local_model_downloaded(
+            self.size.get()) else "Download and use")
+
+    def _take(self):
+        self.result = self.size.get()
+        self.top.destroy()
+
+
+class DownloadWindow:
+    """A progress bar for work(progress, stop), which runs in the background."""
+
+    def __init__(self, app, title: str, work, done):
+        tk, ttk, px = app.tk, app.ttk, app.look.px
+        self.app, self.done, self.stop = app, done, threading.Event()
+        self.state, self.began = (0, 1), None
+        self.top = tk.Toplevel(app.root)
+        self.top.title(title)
+        self.top.transient(app.root)
+        self.top.resizable(False, False)
+        frame = ttk.Frame(self.top, padding=px(18))
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=title, style="Head.TLabel").pack(anchor="w")
+        self.bar = ttk.Progressbar(frame, maximum=1000, length=px(380))
+        self.bar.pack(fill="x", pady=px(10))
+        self.text = tk.StringVar(value="Getting ready...")
+        ttk.Label(frame, textvariable=self.text, style="Muted.TLabel").pack(
+            anchor="w")
+        ttk.Button(frame, text="Cancel", command=self.cancel).pack(
+            anchor="e", pady=(px(8), 0))
+        self.top.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.top.grab_set()
+
+        def run():
+            error = None
+            try:
+                work(self.progress, self.stop)
+            except Cancelled as exc:
+                error = exc
+            except Exception as exc:                        # noqa: BLE001
+                error = exc
+                log(f"{title}: {exc}")
+            app.post(lambda: self.finish(error))
+
+        app._thread(run)
+        self._tick()
+
+    def progress(self, done: int, total: int) -> None:
+        if self.began is None:
+            self.began = (time.monotonic(), done)
+        self.state = (done, total)
+
+    def cancel(self):
+        self.stop.set()
+        self.text.set("Stopping...")
+
+    def _tick(self):
+        if not self.top.winfo_exists():
+            return
+        done, total = self.state
+        if self.began and not self.stop.is_set():
+            self.bar.configure(value=1000 * done / total)
+            spent = time.monotonic() - self.began[0]
+            rate = (done - self.began[1]) / spent if spent > 2 else 0
+            left = (total - done) / rate if rate else 0
+            self.text.set(f"{done / 1e6:,.0f} of {total / 1e6:,.0f} MB"
+                          + (f", about {fmt_time(max(1, left))} left"
+                             if left else ""))
+        self.next = self.top.after(200, self._tick)
+
+    def finish(self, error):
+        self.top.after_cancel(self.next)
+        self.top.grab_release()
+        self.top.destroy()
+        self.done(error)
 
 
 class MoreModelsDialog:
@@ -10672,13 +11491,17 @@ class RadioDatasetApp:
 
     def switch_theme(self):
         self.look.theme("light" if self.look.name == "dark" else "dark")
-        self.settings["theme"] = self.look.name
+        self._remember(theme=self.look.name)
+
+    def _remember(self, **choices) -> None:
+        """Keep choices made in the window for the next start."""
+        self.settings.update(choices)
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             self.settings_path.write_text(json.dumps(self.settings, indent=2),
                                           encoding="utf-8")
         except OSError as exc:
-            log(f"could not remember the colours: {exc}")
+            log(f"could not save the settings: {exc}")
 
     # -- home ----------------------------------------------------------
     def _build_home_page(self):
@@ -10716,9 +11539,9 @@ class RadioDatasetApp:
             ("dataset", "Import audio files",
              "Transcribe recordings, podcasts or videos you already have.",
              "Choose files", lambda: (go("voice"), self.import_audio())),
-            ("models", "Add a model",
-             "Use ElevenLabs, Deepgram, OpenRouter and others, or several "
-             "for the same clip.", "Open models", lambda: go("models")),
+            ("models", "Choose a model",
+             "The free one on this computer, or ElevenLabs, Deepgram, "
+             "OpenRouter and others.", "Open models", lambda: go("models")),
             ("transcripts", "Check transcripts",
              "Listen, correct and approve. Doubtful clips are marked.",
              "Open transcripts", lambda: go("transcripts")),
@@ -10843,13 +11666,13 @@ class RadioDatasetApp:
              ("Install FFmpeg", self.install_ffmpeg)),
             (self._ready(active),
              f"Transcribing with {active['label']}" if self._ready(active) else
-             f"{active['label']} has no API key yet, but {ready[0]['label']} is "
-             "ready" if ready and active else
-             "No speech-to-text model is ready. Add an API key from any "
-             "provider to start.",
+             f"{active['label']} is not ready yet, but {ready[0]['label']} is"
+             if ready and active else
+             "No speech-to-text model is ready. Get the free one, or add an API "
+             "key from any provider.",
              ("Change", lambda: self.nb.select("models"))
              if self._ready(active) or ready else
-             ("Add an API key", self.add_key_to_profile)),
+             ("Get the free model", self.get_free_model)),
             (on > 0, f"{on:,} radio stations are switched on",
              ("Manage", lambda: self.nb.select("stations"))),
         ]
@@ -10958,53 +11781,88 @@ class RadioDatasetApp:
         self.reload_transcripts(show=chosen[0])
 
     def install_ffmpeg(self):
-        """Offer the system's own installer; never download anything silently."""
+        """Fetch FFmpeg with one click; nothing is installed system-wide."""
         import webbrowser
         from tkinter import messagebox
-        if not (sys.platform.startswith("win") and shutil.which("winget")):
-            hint = ("brew install ffmpeg" if sys.platform == "darwin" else
-                    "sudo apt install ffmpeg" if sys.platform != "win32" else "")
+        build = ffmpeg_build()
+        if self.busy:
+            return
+        if not build:
             if messagebox.askokcancel(
-                    "Install FFmpeg",
-                    (f"Run this in a terminal, then restart {APP_SHORT_NAME}:"
-                     f"\n\n    {hint}\n\n" if hint else
-                     "Download FFmpeg and put ffmpeg.exe next to this "
-                     "program.\n\n") + "Open the FFmpeg download page?",
+                    "Install FFmpeg", "There is no ready-made FFmpeg for this "
+                    "computer. Open the FFmpeg download page?",
                     parent=self.root):
                 webbrowser.open("https://ffmpeg.org/download.html")
             return
-        if self.busy or not messagebox.askyesno(
+        if not messagebox.askyesno(
                 "Install FFmpeg",
-                "Windows can install FFmpeg for you with its package manager "
-                "(winget, package Gyan.FFmpeg).\n\nDownload and install it now?",
+                f"FFmpeg is the free tool that records and converts audio.\n\n"
+                f"Download it now ({build[1] / 1e6:,.0f} MB)? It is kept in your "
+                f"own user folder:\n{user_data_dir() / 'ffmpeg'}",
                 parent=self.root):
             return
-        self._set_busy(True, "Installing FFmpeg...")
 
-        def work():
-            try:
-                done = subprocess.run(
-                    ["winget", "install", "--id", "Gyan.FFmpeg", "-e",
-                     "--accept-source-agreements",
-                     "--accept-package-agreements"],
-                    capture_output=True, text=True, errors="replace",
-                    timeout=1200, **HIDDEN)
-                log("winget: " + " ".join(done.stdout.split())[-300:])
-            except (OSError, subprocess.SubprocessError) as exc:
-                log(f"winget failed: {exc}")
+        def done(error):
+            self.refresh_home()
+            if error and not isinstance(error, Cancelled):
+                messagebox.showwarning(
+                    "FFmpeg is not ready", f"{error}\n\nPress the button again "
+                    "to continue where it stopped.", parent=self.root)
 
-            def finish():
-                self._set_busy(False)
-                self.refresh_home()
-                if not find_ffmpeg(self.base_args.ffmpeg):
+        DownloadWindow(self, "Downloading FFmpeg", get_ffmpeg, done)
+
+    # -- the free model ------------------------------------------------
+    def get_free_model(self):
+        """Download the free local model, or switch to another size of it."""
+        from tkinter import messagebox
+        if self.busy or self.engine or self.launching:
+            messagebox.showinfo("One moment", "Wait until the current work has "
+                                "finished.", parent=self.root)
+            return
+        mine = next((p for p in self.profiles if p["kind"] == "local"), None)
+        size = FreeModelDialog(
+            self.root, self.look, mine["model"] if mine
+            and mine["model"] in LOCAL_MODELS else "small").result
+        if not size:
+            return
+
+        def work(progress, stop):
+            install_local_engine()
+            get_local_model(size, progress, stop)
+
+        def done(error):
+            if error:
+                self.refresh_profiles()
+                if not isinstance(error, Cancelled):
                     messagebox.showwarning(
-                        "FFmpeg was not found",
-                        "The installation did not finish. See the Activity log, "
-                        "or download FFmpeg from ffmpeg.org and put ffmpeg.exe "
-                        "next to this program.", parent=self.root)
-            self.post(finish)
+                        "The free model is not ready", f"{error}\n\nTry again "
+                        "to continue where it stopped.", parent=self.root)
+                return
+            self._use_free_model(size)
 
-        self._thread(work)
+        if local_model_problem(size):
+            DownloadWindow(self, "Downloading the free model", work, done)
+        else:
+            self._use_free_model(size)
+
+    def _use_free_model(self, size: str):
+        had_one = any(self._ready(p) for p in self.profiles
+                      if p["kind"] != "local")
+        mine = next((p for p in self.profiles if p["kind"] == "local"), None)
+        if mine:
+            mine["model"] = size
+        else:
+            mine = local_profile(size)
+            # the first model that is ready is the one RaDUO starts with
+            self.profiles.insert(len(self.profiles) if had_one else 0, mine)
+            self.profiles = normalize_profiles(self.profiles, "free model")
+            mine = next(p for p in self.profiles if p["kind"] == "local")
+        self.profile_var.set(mine["label"])
+        self.profile_tests.pop(mine["id"], None)
+        self._autosave_models(f"model '{mine['label']}'")
+        self.refresh_profiles()
+        self.refresh_home()
+        log(f"transcribing with '{mine['label']}', size {size}")
 
     # -- radio ---------------------------------------------------------
     def _build_radio_page(self):
@@ -11267,9 +12125,25 @@ class RadioDatasetApp:
         self._buttons(actions, ("Import audio files...", self.import_audio),
                       side="right")
 
-        form = self._card(page)
+        bar = ttk.Frame(page, style="Page.TFrame")
+        bar.pack(fill="x", pady=(0, px(12)))
+        self.voice_view = tk.StringVar(value="free")
+        for value, text in (("free", "Speak freely"),
+                            ("read", "Read sentences aloud")):
+            ttk.Radiobutton(bar, text=text, value=value,
+                            variable=self.voice_view,
+                            style="Switch.Toolbutton",
+                            command=self._show_voice_view).pack(side="left")
+        self.voice_about = tk.StringVar()
+        ttk.Label(bar, textvariable=self.voice_about, style="Page.TLabel").pack(
+            side="left", padx=px(14))
+        self.reading = self._card(page)
+        self._build_reading(self.reading)
+
+        form = self.voice_form = self._card(page)
         form.pack(fill="x")
-        self.voice_name = tk.StringVar(value="My voice")
+        self.voice_name = tk.StringVar(value=self.settings.get(
+            "speaker") or "My voice")
         self.voice_lang = tk.StringVar(value=AUTO_LANGUAGE)
         self.voice_mic = tk.StringVar()
         self.mics = []
@@ -11317,6 +12191,169 @@ class RadioDatasetApp:
         self.voice_tree.bind("<Double-1>", self._open_clip_from)
         self._note(listing, "Double-click a recording to listen, correct or "
                          "approve it.").pack(fill="x", pady=(px(4), 0))
+        self._show_voice_view()
+
+    def _build_reading(self, card):
+        """One sentence at a time in large type."""
+        ttk, tk, px = self.ttk, self.tk, self.look.px
+        self.sentence_sets = {
+            group_name(path.stem): path for path in sorted(
+                resource_path("assets/sentences").glob("*.txt"))}
+        self.sentences, self.read_already = [], set()
+        self.sentence_at, self.export_later = 0, None
+        head = ttk.Frame(card)
+        head.pack(fill="x")
+        ttk.Label(head, text="Sentences", style="Muted.TLabel").pack(
+            side="left", padx=(0, px(8)))
+        self.sentence_set = tk.StringVar(
+            value=next(iter(self.sentence_sets), ""))
+        self.sentence_combo = ttk.Combobox(
+            head, textvariable=self.sentence_set, width=22, state="readonly",
+            values=[*self.sentence_sets, "My own text file..."])
+        self.sentence_combo.pack(side="left")
+        self.sentence_combo.bind("<<ComboboxSelected>>",
+                                 lambda e: self._choose_sentences())
+        self._buttons(head, ("Skip", lambda: self._next_sentence(1)),
+                      ("Back", lambda: self._next_sentence(-1)), side="right")
+        self.sentence_count = tk.StringVar()
+        ttk.Label(head, textvariable=self.sentence_count,
+                  style="Muted.TLabel").pack(side="right", padx=px(12))
+        self.sentence = tk.StringVar()
+        label = ttk.Label(card, textvariable=self.sentence, justify="center",
+                          anchor="center", style="Read.TLabel",
+                          padding=(px(20), px(16)))
+        label.bind("<Configure>", lambda e: label.configure(
+            wraplength=max(200, e.width - px(44))))
+        label.pack(fill="x")
+
+    def _show_voice_view(self):
+        if self.mic:                          # finish the take first
+            self.voice_view.set("free" if self.voice_view.get() == "read"
+                                else "read")
+            return
+        reading = self.voice_view.get() == "read"
+        self.reading.pack_forget()
+        if reading:
+            self.reading.pack(fill="x", pady=(0, self.look.px(12)),
+                              before=self.voice_form)
+            self.voice_about.set("Best for training: the text is already right, "
+                                 "so no model is needed")
+            if not self.sentences:
+                self._choose_sentences()
+        else:
+            self.voice_about.set("Say anything, a model writes it down")
+        if not self.mic:
+            self.mic_status.set(
+                "Press Record, read the sentence, then stop." if reading else
+                "Press Record and speak normally.")
+
+    def _choose_sentences(self):
+        from tkinter import filedialog, messagebox
+        name, path = self.sentence_set.get(), None
+        if name in self.sentence_sets:
+            path = self.sentence_sets[name]
+        else:
+            chosen = filedialog.askopenfilename(
+                parent=self.root, title="A text file with one sentence per line",
+                filetypes=[("Text", "*.txt"), ("All files", "*.*")])
+            if chosen:
+                path = Path(chosen)
+        try:
+            found = read_sentence_file(path) if path else []
+        except OSError as exc:
+            messagebox.showwarning("Cannot open it", str(exc), parent=self.root)
+            found, path = [], None
+        if path and not found:
+            messagebox.showinfo("No sentences", "The file needs one sentence per "
+                                "line, each up to 300 characters.",
+                                parent=self.root)
+        if not found:
+            # go back to the list that was shown before
+            shown = getattr(self, "sentences_from", "")
+            self.sentence_set.set(shown)
+            return
+        if name not in self.sentence_sets:
+            name = path.name
+            self.sentence_sets[name] = path
+            self.sentence_combo.configure(values=[
+                *self.sentence_sets, "My own text file..."])
+            self.sentence_set.set(name)
+        elif path.parent == resource_path("assets/sentences"):
+            self.voice_lang.set(path.stem)
+        self.sentences, self.sentences_from = found, name
+        self._sentences_read()
+        self.sentence_at = -1
+        self._next_sentence(1)
+
+    def _sentences_read(self):
+        """Which sentences this speaker has recorded before."""
+        mine = own_station(self.voice_name.get()).id
+        self.read_already = {
+            r.get("text_original") or r.get("text") for r in dedupe_rows(
+                read_manifest(self.outdir / "metadata.jsonl"))
+            if r.get("source") == READ_ALOUD and r.get("station_id") == mine
+            and r.get("keep")}
+
+    def _next_sentence(self, step: int):
+        """Go forward to the next unread sentence, or simply one back."""
+        if not self.sentences or self.mic:
+            return
+        total, at = len(self.sentences), self.sentence_at
+        for _ in range(total):
+            at = (at + step) % total
+            if step < 0 or self.sentences[at] not in self.read_already:
+                break
+        self.sentence_at = at
+        done = sum(text in self.read_already for text in self.sentences)
+        self.sentence_count.set(f"{done} of {total} read")
+        self.sentence.set("All sentences are read. Choose another list, or your "
+                          "own text file." if done == total and step > 0
+                          else self.sentences[at])
+
+    def _save_sentence(self, pcm: bytes):
+        """Keep what was just read, then show the next sentence."""
+        problem = take_problem(pcm)
+        text = self.sentences[self.sentence_at]
+        if problem:
+            self.mic_status.set(problem)
+            return
+        language = self.voice_lang.get().strip()
+        station = own_station(self.voice_name.get(),
+                              "unknown" if language in ("", AUTO_LANGUAGE)
+                              else language)
+        args = self._collect_args("record")
+        self._set_busy(True, "Saving")
+
+        def work():
+            error = None
+            try:
+                add_read_sentence(args, pcm, station, text)
+            except Exception as exc:                        # noqa: BLE001
+                error = exc
+                log(f"could not save the sentence: {exc}")
+
+            def finish():
+                self._set_busy(False)
+                if error:
+                    self.mic_status.set(f"Not saved: {error}")
+                    return
+                self.read_already.add(text)
+                self._next_sentence(1)
+                self.mic_status.set("Saved. Read the next one, or press Back to "
+                                    "read the last one again.")
+                self.refresh_voice()
+                self.refresh_dataset()
+                # the table files can wait until the reading pauses
+                if self.export_later:
+                    self.root.after_cancel(self.export_later)
+                self.export_later = self.root.after(20000, self._export_now)
+            self.post(finish)
+
+        self._thread(work)
+
+    def _export_now(self):
+        self.export_later = None
+        self._thread(self._export_quietly)
 
     # -- transcripts ---------------------------------------------------
     def _build_transcripts_page(self):
@@ -11355,18 +12392,42 @@ class RadioDatasetApp:
                   style="Good.TLabel").pack(side="right", padx=px(12))
         self.detail_meta = tk.StringVar(value="")
         self._note(detail, variable=self.detail_meta).pack(fill="x")
+        self.player = Player(self.base_args.ffmpeg)
+        self.heard, self.word_spots = {}, []      # clip in the player, its words
+        self.play_later = None
+        row = ttk.Frame(detail)
+        row.pack(fill="x", pady=(px(6), 0))
+        self.play_btn = ttk.Button(row, text="Play", command=self.toggle_play,
+                                   width=7, state="disabled")
+        self.play_btn.pack(side="left", padx=(0, px(10)))
+        self.play_speed = tk.StringVar(value="1x")
+        speed = ttk.Combobox(row, textvariable=self.play_speed, width=5,
+                             state="readonly",
+                             values=["0.75x", "1x", "1.25x", "1.5x", "2x"])
+        speed.pack(side="right")
+        speed.bind("<<ComboboxSelected>>", self._speed_chosen)
+        self.play_time = tk.StringVar(value="0:00 / 0:00")
+        ttk.Label(row, textvariable=self.play_time, style="Muted.TLabel",
+                  width=11, anchor="center").pack(side="right", padx=px(6))
+        self.wave = Waveform(row, self.look, 38, self._seek)
+        self.wave.message = "Select a clip to see and hear it"
+        self.wave.canvas.pack(side="left", fill="x", expand=True)
         self.detail_text = tk.Text(
-            detail, height=5, wrap="word", font=self.look.font(1), undo=True,
+            detail, height=4, wrap="word", font=self.look.font(1), undo=True,
             relief="flat", highlightthickness=1, padx=px(8), pady=px(6))
         self._paper(self.detail_text)
         self.detail_text.pack(fill="x", pady=(px(6), px(8)))
         self.detail_text.bind("<<Modified>>", self._on_detail_modified)
+        self.look.paint(lambda: self.detail_text.tag_configure(
+            "now", background=UI["accent"], foreground=UI["on_accent"]))
+        for keys, action in (("<Control-space>", self.toggle_play),
+                             ("<Control-Return>", self.approve_transcript)):
+            self.detail_text.bind(keys, lambda e, do=action: (do(), "break")[1])
 
         btns = ttk.Frame(detail)
         btns.pack(fill="x")
-        _, self.save_btn, _, _ = self._buttons(
-            btns, ("Play", self.play_selected),
-            ("Save correction", self.save_transcript),
+        self.save_btn, _, _ = self._buttons(
+            btns, ("Save correction", self.save_transcript),
             ("Approve, next", self.approve_transcript, "Accent.TButton"),
             ("Exclude", lambda: self.set_keep(False)))
         self.save_btn.configure(state="disabled")
@@ -11378,7 +12439,14 @@ class RadioDatasetApp:
             ("Undo my typing", self.revert_transcript),
             ("Restore the model's text", self.restore_machine_transcript),
             ("Include in the dataset again", lambda: self.set_keep(True)),
-            ("Copy the text", self.copy_selected))).pack(side="left")
+            ("Copy the text", self.copy_selected), None,
+            ("Open the audio in another program", self.play_selected))).pack(
+            side="left")
+        self.auto_play = tk.BooleanVar(value=bool(
+            self.settings.get("auto_play")))
+        ttk.Checkbutton(btns, text="Play a clip when I select it",
+                        variable=self.auto_play, command=lambda: self._remember(
+                            auto_play=self.auto_play.get())).pack(side="right")
 
         listing = self._card(page)
         listing.pack(fill="both", expand=True)
@@ -11421,7 +12489,8 @@ class RadioDatasetApp:
         self.page_bar.pack(side="right")
         ttk.Label(foot, textvariable=self.tr_count,
                   style="Muted.TLabel").pack(side="right", padx=px(12))
-        ttk.Label(foot, text="Ctrl or Shift and click selects several clips",
+        ttk.Label(foot, text="Space plays, Enter approves, Delete excludes. "
+                             "Ctrl or Shift and click selects several.",
                   style="Muted.TLabel").pack(side="left")
 
         self.tr_page, self.tr_sort, self.tr_rows = 0, ("time", True), []
@@ -11435,6 +12504,11 @@ class RadioDatasetApp:
             self.tr_tree.heading(column, command=lambda c=column:
                                  self._sort_transcripts(c))
         self.tr_tree.bind("<Control-a>", lambda e: self._select_page())
+        for keys, action in (
+                ("<space>", self.toggle_play),
+                ("<Return>", lambda: self._key_on_clips("approve")),
+                ("<Delete>", lambda: self._key_on_clips("exclude"))):
+            self.tr_tree.bind(keys, lambda e, do=action: (do(), "break")[1])
         self._tags(self.tr_tree, empty="-muted", dropped="-faint")
         self.tr_tree.bind("<<TreeviewSelect>>", self._show_transcript)
 
@@ -11508,8 +12582,11 @@ class RadioDatasetApp:
             ("Start training", self.start_training, "Accent.TButton"),
             side="right")
         self.train_stop.configure(state="disabled")
-        self._buttons(actions, ("Only make the folder", self.prepare_training),
-                      side="right")
+        self._menu(actions, "More ways to train", (
+            ("Train for free on Google Colab...", self.cloud_training),
+            ("Bring in a finished model...", self.bring_model), None,
+            ("Only make the training folder", self.prepare_training))).pack(
+            side="right", padx=(px(6), 0))
 
         card = self._card(page)
         card.pack(side="left", fill="y")
@@ -11603,9 +12680,8 @@ class RadioDatasetApp:
                    "transcripts and the training program, installs PyTorch "
                    "into it on the first run (2 to 6 GB) and starts. Clips the "
                    "model never saw measure the result. An NVIDIA graphics "
-                   "card makes this many times faster. No such card? Copy the "
-                   "folder to a computer or cloud notebook that has one and "
-                   "run start_training there: it contains everything.").pack(
+                   "card makes this many times faster. No such card? Choose "
+                   "More ways to train, then Google Colab.").pack(
             fill="x", pady=(px(6), 0))
 
     def _paper(self, text, back="bg", edge="line"):
@@ -11690,10 +12766,12 @@ class RadioDatasetApp:
         ttk, tk, px = self.ttk, self.tk, self.look.px
         page, actions = self.nb.add(
             "models", "Models", "Speech-to-text models",
-            "The services that turn audio into text. Add a key to one of them "
-            "and it is ready.", on_show=self.refresh_profiles, card=False)
-        self._buttons(actions, ("Add model", self.add_profile,
-                                "Accent.TButton"), side="right")
+            "The free model on this computer, or an online service with your API "
+            "key.", on_show=self.refresh_profiles,
+            card=False)
+        self._buttons(actions, ("Get the free model", self.get_free_model,
+                                "Accent.TButton"),
+                      ("Add model", self.add_profile), side="right")
         whole, page = page, self._card(page)
         page.pack(fill="both", expand=True)
         bar = ttk.Frame(page)
@@ -11928,14 +13006,15 @@ class RadioDatasetApp:
     def add_key_to_profile(self):
         """Paste a key, pick which model it belongs to, done."""
         from tkinter import messagebox
-        if not self.profiles:
+        services = [p for p in self.profiles if p["kind"] != "local"]
+        if not services:
             messagebox.showinfo("No model",
                                 "Add a speech-to-text model first.",
                                 parent=self.root)
             return
         selection = self.keys_tree.selection()
         preset = selection[0].split("|")[0] if selection else None
-        dialog = ApiKeyDialog(self.root, self.profiles, preset_profile=preset)
+        dialog = ApiKeyDialog(self.root, services, preset_profile=preset)
         if not dialog.result:
             return
         profile = profile_by_ref(self.profiles, dialog.result["profile_id"])
@@ -12148,6 +13227,12 @@ class RadioDatasetApp:
             f"(plain text)")
         self.refresh_profiles_marker()
 
+    @staticmethod
+    def _lacks(profile: dict) -> str:
+        """What a model that is not ready still needs."""
+        return ("needs a download" if profile["kind"] == "local"
+                else "needs a key")
+
     def _active_profile(self):
         label = self.profile_var.get()
         for p in self.profiles:
@@ -12184,8 +13269,9 @@ class RadioDatasetApp:
                 "", "end", iid=p["id"],
                 values=("\u2713" if active and p["id"] == active["id"] else "",
                         p["label"],
-                        self._token_summary(p) if self._ready(p)
-                        else "needs a key", p["model"],
+                        ("not needed" if p["kind"] == "local" else
+                         self._token_summary(p)) if self._ready(p)
+                        else self._lacks(p), p["model"],
                         " -> ".join(names) or "-", res, p["endpoint"]),
                 tags=tuple(tags))
         self.model_tree.selection_set(
@@ -12207,7 +13293,8 @@ class RadioDatasetApp:
         names = [by_ref.get(str(r), str(r)) for r in (p.get("fallbacks") or [])]
         self.profile_hint.set(
             ("Ready" if self._ready(p) else
-             "Needs an API key: add one on the Models page")
+             "Not ready: open the Models page to get it" if p["kind"] == "local"
+             else "Needs an API key: add one on the Models page")
             + (f". If it fails: {' -> '.join(names)}" if names else "")
             + (f". {len(self.routes)} language(s) use another model"
                if self.routes else ""))
@@ -12314,6 +13401,9 @@ class RadioDatasetApp:
         p = self._selected_profile()
         if not p:
             return
+        if p["kind"] == "local":
+            self.get_free_model()             # its only setting is the size
+            return
         others = [x for x in self.profiles if x["id"] != p["id"]]
         dlg = ProfileDialog(self.root, f"Edit {p['label']}", p, others=others)
         if not dlg.result:
@@ -12381,6 +13471,9 @@ class RadioDatasetApp:
     def use_profile(self):
         p = self._selected_profile()
         if not p:
+            return
+        if p["kind"] == "local" and not self._ready(p):
+            self.get_free_model()
             return
         self.profile_var.set(p["label"])
         self.refresh_profiles()
@@ -13228,7 +14321,8 @@ class RadioDatasetApp:
             messagebox.showerror(
                 "No model is ready",
                 "At least one selected language has no callable model or "
-                f"fallback:\n\n{detail}\n\nAdd an API key on the Models page.",
+                f"fallback:\n\n{detail}\n\nOpen the Models page to get the free "
+                "model or add an API key.",
                 parent=self.root)
             return
         problem = self._also_problem(args)
@@ -13612,6 +14706,123 @@ class RadioDatasetApp:
         self.save_btn.configure(state="disabled")
         self._set_lang_choice(row.get("asr_lang"))
         self.edit_status.set("")
+        self._load_sound(row)
+
+    def _key_on_clips(self, action: str):
+        if len(self.tr_tree.selection()) > 1:
+            self.bulk(action)
+        elif action == "approve":
+            self.approve_transcript()
+        else:
+            self.set_keep(False)
+
+    # -- listening -----------------------------------------------------
+    def _load_sound(self, row: dict):
+        """Put a clip into the player; a reload of the list keeps it playing."""
+        same = self.heard.get("id") == row["id"]
+        self.heard = row
+        if same:
+            return
+        self._stop_playing()
+        pcm, why = b"", ""
+        path = self.outdir / (row.get("audio_path") or "missing")
+        try:
+            with wave.open(str(path), "rb") as wf:
+                if (wf.getframerate(), wf.getnchannels(), wf.getsampwidth()) == (
+                        SAMPLE_RATE, CHANNELS, SAMPLE_WIDTH):
+                    pcm = wf.readframes(wf.getnframes())
+                else:
+                    pcm = decode_audio_file(path, self.base_args.ffmpeg)
+        except FileNotFoundError:
+            why = "The audio file of this clip is not there any more"
+        except (OSError, EOFError, wave.Error, RuntimeError) as exc:
+            why = f"This audio file cannot be read: {exc}"
+        self.player.load(pcm)
+        self.wave.show(pcm, why)
+        self.play_btn.configure(state="normal" if pcm else "disabled")
+        self._show_play_time()
+        if pcm and self.auto_play.get() and self.nb.current == "transcripts":
+            self.toggle_play()
+
+    def _show_play_time(self):
+        self.play_time.set(f"{fmt_mmss(int(self.player.position))} / "
+                           f"{fmt_mmss(self.player.length)}")
+
+    def toggle_play(self):
+        if not self.player.pcm:
+            return
+        if self.player.playing:
+            self._stop_playing()
+            return
+        self._find_words()
+        self.player.ffmpeg = self.base_args.ffmpeg
+        try:
+            self.player.play()
+        except (OSError, RuntimeError) as exc:
+            log(f"cannot play here ({exc}); opening another program")
+            self.play_selected()
+            return
+        self.play_btn.configure(text="Pause")
+        self._play_tick()
+
+    def _stop_playing(self):
+        self.player.pause()
+        if self.play_later:
+            self.root.after_cancel(self.play_later)
+            self.play_later = None
+        self.play_btn.configure(text="Play")
+        self.detail_text.tag_remove("now", "1.0", "end")
+
+    def _find_words(self):
+        """Match the word times of the model with the text on the screen."""
+        self.word_spots = []
+        row = self.heard
+        if not row.get("words_json"):
+            return
+        try:
+            words = normalize_word_timings(json.loads(
+                (self.outdir / row["words_json"]).read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return
+        spots = word_positions(self.detail_text.get("1.0", "end-1c"), words)
+        if spots:
+            self.word_spots = [
+                (word["start"], word["end"], spot, spot + len(
+                    word["word"].strip())) for word, spot in zip(words, spots)]
+
+    def _play_tick(self):
+        if self._closing or not self.player.playing:
+            return
+        now = self.player.position
+        self.wave.move(now)
+        self._show_play_time()
+        self.detail_text.tag_remove("now", "1.0", "end")
+        spot = next(((lo, hi) for begin, end, lo, hi in self.word_spots
+                     if begin <= now < max(end, begin + 0.12)), None)
+        if spot:
+            self.detail_text.tag_add("now", f"1.0+{spot[0]}c", f"1.0+{spot[1]}c")
+            self.detail_text.see(f"1.0+{spot[0]}c")
+        if now >= self.player.length or self.nb.current != "transcripts":
+            self._stop_playing()
+            return
+        self.play_later = self.root.after(40, self._play_tick)
+
+    def _seek(self, seconds: float):
+        try:
+            self.player.seek(seconds)
+        except (OSError, RuntimeError) as exc:
+            log(f"cannot play: {exc}")
+        self.wave.move(self.player.position)
+        self._show_play_time()
+
+    def _speed_chosen(self, event=None):
+        going = self.player.playing
+        self._stop_playing()
+        self.player.speed = float(self.play_speed.get().rstrip("x"))
+        if event:
+            event.widget.selection_clear()
+        if going:
+            self.toggle_play()
 
     def _set_lang_choice(self, value) -> None:
         """Point the language box at this clip, even for an unlisted code."""
@@ -13666,6 +14877,7 @@ class RadioDatasetApp:
 
     def _on_detail_modified(self, _event=None):
         if self.detail_text.edit_modified():
+            self.word_spots = []              # they belong to the old text
             if getattr(self, "editing_iid", None):
                 self.save_btn.configure(state="normal")
                 self.edit_status.set("unsaved changes")
@@ -14053,8 +15265,8 @@ class RadioDatasetApp:
         problem = chain_unusable_reason(args)
         if problem:
             from tkinter import messagebox
-            messagebox.showinfo("No model is ready", "Add an API key on the "
-                                "Models page first.", parent=self.root)
+            messagebox.showinfo("No model is ready", "Get the free model or "
+                                "add an API key on the Models page first.", parent=self.root)
             return
         self._background("Fixing clips", cmd_retry, args)
 
@@ -14265,6 +15477,11 @@ class RadioDatasetApp:
         """Stop the refresh loop before tearing the window down."""
         self._closing = True
         self._stop_everything()
+        self._stop_playing()
+        self.player.close()
+        if self.export_later:
+            self.root.after_cancel(self.export_later)
+            self._export_quietly()
         self._drop_search()
         pending = getattr(self, "_tick_id", None)
         if pending is not None:
@@ -14320,6 +15537,17 @@ class RadioDatasetApp:
         return False
 
     def toggle_mic(self):
+        if self.voice_view.get() == "read" and not self.mic:
+            if not self.sentences:
+                self.mic_status.set("Choose a list of sentences first.")
+                return
+            if self.sentences_from not in [
+                    group_name(p.stem) for p in resource_path(
+                        "assets/sentences").glob("*.txt")] and (
+                    self.voice_lang.get().strip() in ("", AUTO_LANGUAGE)):
+                self.mic_status.set("Choose the language of your sentences "
+                                    "first.")
+                return
         if self.mic:
             self._finish_take()
         elif not self._own_audio_blocked():
@@ -14331,7 +15559,10 @@ class RadioDatasetApp:
                 self.mic_status.set(f"Cannot record: {exc}")
                 return
             self._set_busy(True, "Recording your voice")
-            self.mic_btn.configure(text="Stop and transcribe")
+            self._remember(speaker=self.voice_name.get().strip())
+            self.mic_btn.configure(
+                text="Stop and save" if self.voice_view.get() == "read"
+                else "Stop and transcribe")
             self.mic_status.set("Recording. Press the button again when you "
                                 "are done.")
             self._mic_tick()
@@ -14365,7 +15596,10 @@ class RadioDatasetApp:
             self.mic_status.set("Nothing was recorded. "
                                 + (mic.error or "Speak for at least a second."))
             return
-        self._add_own([(lambda: pcm, "microphone", "")])
+        if self.voice_view.get() == "read":
+            self._save_sentence(pcm)
+        else:
+            self._add_own([(lambda: pcm, "microphone", "")])
 
     def import_audio(self):
         from tkinter import filedialog
@@ -14422,7 +15656,7 @@ class RadioDatasetApp:
                 said = sum(bool(r.get("text")) for r in added)
                 self.mic_status.set(
                     failures[0][:200] if failures else
-                    "Saved. Add an API key on the Models page, then press "
+                    "Saved. Get a model on the Models page, then press "
                     "\"Fix failed, empty and cut-off clips\" on the Dataset "
                     "page." if not args.transcribe else
                     f"Done: {said} of {len(added)} clip(s) have a transcript."
@@ -14468,7 +15702,8 @@ class RadioDatasetApp:
             if not ready:
                 self.also_vars[profile["id"]].set(False)
             self.also_menu.add_checkbutton(
-                label=profile["label"] + ("" if ready else "  (needs a key)"),
+                label=profile["label"] + (
+                    "" if ready else f"  ({self._lacks(profile)})"),
                 variable=self.also_vars[profile["id"]],
                 state="normal" if ready else "disabled",
                 command=self._show_also)
@@ -14709,6 +15944,90 @@ class RadioDatasetApp:
                 self._update_use_button()
                 if then:
                     then()
+            self.post(finish)
+
+        self._thread(work)
+
+    def cloud_training(self):
+        """Pack the clips for the notebook, then open it in the browser."""
+        import webbrowser
+        from tkinter import messagebox
+        if not messagebox.askokcancel(
+                "Train for free on Google Colab",
+                "Google Colab lends you a computer with a graphics card. You "
+                "need a Google account.\n\n"
+                "RaDUO now makes one .zip file with your clips and transcripts "
+                "and opens the web page. You upload the file there yourself, "
+                "so your clips go to Google.\n\nContinue?", parent=self.root):
+            return
+
+        def pack():
+            self._set_busy(True, "Packing the clips")
+            folder = self._training_folder()
+
+            def work():
+                try:
+                    done, error = pack_training_folder(folder), None
+                except OSError as exc:
+                    done, error = None, exc
+
+                def finish():
+                    self._set_busy(False)
+                    if error:
+                        self._train_print(f"Could not pack the clips: {error}\n")
+                        return
+                    self.train_state.set("Ready to upload")
+                    self._train_print(
+                        f"\nUpload this file ({done.stat().st_size / 1e6:,.1f} "
+                        f"MB):\n  {done}\n\nThe steps are on the web page that "
+                        f"just opened:\n  {COLAB_URL}\n\nWhen it is finished, "
+                        "choose \"Bring in a finished model\" here.\n")
+                    self._open_path(done.parent)
+                    webbrowser.open(COLAB_URL)
+                self.post(finish)
+
+            self._thread(work)
+
+        self.prepare_training(then=pack)
+
+    def bring_model(self):
+        """Use a my-model.zip that was trained on another computer."""
+        from tkinter import filedialog, messagebox
+        if self.busy or self.jobs:
+            messagebox.showinfo("One moment", "Wait until the current work has "
+                                "finished, or stop it.", parent=self.root)
+            return
+        name = filedialog.askopenfilename(
+            parent=self.root, title="The my-model.zip you downloaded",
+            filetypes=[("Trained model", "*.zip")])
+        if not name:
+            return
+        folder, kind = self._training_folder(), self.train_kind.get()
+        self._set_busy(True, "Unpacking the model")
+
+        def work():
+            error = None
+            try:
+                if not (folder / "use.py").exists():
+                    # a computer that never prepared this kind of training
+                    folder.mkdir(parents=True, exist_ok=True)
+                    copy_training_scripts(folder, kind)
+                    (folder / "pack.json").write_text("{}", encoding="utf-8")
+                unpack_model(Path(name), folder)
+            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                error = exc
+
+            def finish():
+                self._set_busy(False)
+                if error:
+                    messagebox.showwarning("That did not work", str(error),
+                                           parent=self.root)
+                    return
+                self.train_state.set("Your model is here")
+                self._train_print("The model is ready. Press the button above "
+                                  "to use it. The first use installs PyTorch "
+                                  "(2 to 6 GB).\n")
+                self._update_use_button()
             self.post(finish)
 
         self._thread(work)
@@ -15081,6 +16400,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="tts: this is your voice, or the speaker agreed")
         sp.add_argument("--azure", action="store_true",
                         help="also write zips for Azure Custom Speech / voice")
+        sp.add_argument("--zip", action="store_true",
+                        help="also pack the folder for free training on Google "
+                             "Colab")
     sp.add_argument("--base", default="",
                     help="model to start from, e.g. openai/whisper-small")
     sp.add_argument("--from-scratch", action="store_true",
@@ -15212,6 +16534,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     sp.set_defaults(func=cmd_init_config)
 
+    sp = common(sub.add_parser(
+        "get-model", help="download the free speech-to-text model that runs on "
+                          "this computer"))
+    sp.add_argument("size", nargs="?", default="small",
+                    choices=list(LOCAL_MODELS), help="default: small")
+    sp.set_defaults(func=cmd_get_model)
+
+    sp = common(sub.add_parser(
+        "get-ffmpeg", help="download FFmpeg if this computer has none"))
+    sp.set_defaults(func=cmd_get_ffmpeg)
+
     sp = sub.add_parser("guide", help="print the full usage guide")
     sp.set_defaults(func=cmd_guide)
 
@@ -15258,7 +16591,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "Telnyx); elevenlabs speaks /v1/speech-to-text; "
                              "revolab speaks RevoLab's native /v1/stt; "
                              "deepgram posts the audio as the body; inworld "
-                             "posts base64 JSON")
+                             "posts base64 JSON; local runs the free model "
+                             "from get-model on this computer")
         sp.add_argument("--profile", default="",
                         help="use a saved profile from --models-file by id or "
                              "label (sets endpoint, model and token together)")
@@ -15530,9 +16864,8 @@ def main(argv=None) -> int:
         if found:
             args.ffmpeg = found
         elif command in ("collect", "probe", "record", "import", "discover"):
-            sys.exit(f"ffmpeg not found ('{args.ffmpeg}'). Install it from "
-                     f"https://ffmpeg.org/download.html, put it next to this "
-                     f"program, or pass --ffmpeg.")
+            sys.exit(f"ffmpeg not found ('{args.ffmpeg}'). Run \"get-ffmpeg\" "
+                     f"to download it, or pass --ffmpeg.")
     return args.func(args)
 
 

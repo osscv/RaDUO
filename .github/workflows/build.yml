@@ -50,7 +50,7 @@ jobs:
       # only the tests need it; without it the audio tests are skipped
       - run: choco install ffmpeg --no-progress -y
         continue-on-error: true
-      - run: pip install -r requirements.txt pyinstaller
+      - run: pip install -r requirements.txt faster-whisper pyinstaller
       - run: python -m unittest tests/test_raduo.py
       - run: pyinstaller --noconfirm packaging/raduo.spec
 
@@ -63,6 +63,25 @@ jobs:
           if ($LASTEXITCODE) { throw "raduo-cli about failed" }
           ./trial/raduo-cli.exe guide | Out-Null
           if ($LASTEXITCODE) { throw "raduo-cli guide failed" }
+
+          # what a new user does: get FFmpeg and the free model, then listen
+          $env:RADUO_HOME = "$PWD/downloads"
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $voice.SetOutputToWaveFile("$PWD/hello.wav")
+          $voice.Speak("Good morning, the library opens at nine.")
+          $voice.Dispose()
+          $path = $env:PATH; $env:PATH = "$env:SystemRoot/System32"
+          ./trial/raduo-cli.exe get-ffmpeg
+          if ($LASTEXITCODE) { throw "get-ffmpeg failed" }
+          ./trial/raduo-cli.exe get-model base
+          if ($LASTEXITCODE) { throw "get-model failed" }
+          ./trial/raduo-cli.exe import hello.wav --backend local --model base --outdir heard
+          $env:PATH = $path
+          Get-Content heard/metadata.jsonl | Select-Object -Last 1
+          if ((Get-Content heard/metadata.jsonl | Select-Object -Last 1) -notlike "*library*") {
+            throw "The free model did not understand the test sentence"
+          }
 
           $app = Start-Process ./trial/RaDUO.exe -PassThru
           Start-Sleep 15

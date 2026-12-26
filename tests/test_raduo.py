@@ -8,6 +8,7 @@ was cut, shifted and joined correctly.
 """
 import array
 import csv
+import hashlib
 import http.server
 import json
 import math
@@ -19,10 +20,12 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import wave
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import radio_dataset as r  # noqa: E402
@@ -462,6 +465,246 @@ class Training(Case):
                 self.assertEqual(" ".join(w[0] for w in heard),
                                  line["transcription"]
                                  if "transcription" in line else line["text"])
+
+
+    def test_to_the_cloud_and_back(self):
+        rows = [self.row(f"c{n}", speech(n, 8), words(n, 8))
+                for n in range(12)]
+        folder = self.dir / "stt"
+        r.write_training_folder(self.dir, folder, "stt",
+                                r.plan_training(rows, self.dir, "stt")[0])
+        (folder / "my-model").mkdir()
+        (folder / "my-model" / "config.json").write_text("old")
+        with zipfile.ZipFile(r.pack_training_folder(folder)) as z:
+            packed = z.namelist()
+        self.assertTrue({"pack.json", "train.py", "use.py", "train.jsonl",
+                         "requirements.txt"} <= set(packed))
+        self.assertFalse([n for n in packed if n.startswith("my-model")])
+
+        back = self.dir / "my-model.zip"
+        with zipfile.ZipFile(back, "w") as z:
+            for name in ("config.json", "model.safetensors", "run.py",
+                         "weights.bin", "../outside.json", "sub/x.json"):
+                z.writestr(name, "new")
+        done = r.unpack_model(back, folder)
+        self.assertEqual({f.name: f.read_text() for f in done.iterdir()},
+                         {"config.json": "new", "model.safetensors": "new"})
+        self.assertFalse((folder / "outside.json").exists())
+        self.assertEqual(len(list(folder.glob("my-model-*"))), 1)
+        with zipfile.ZipFile(back, "w") as z:
+            z.writestr("holiday.txt", "sun")
+        with self.assertRaisesRegex(RuntimeError, "does not contain"):
+            r.unpack_model(back, folder)
+        self.assertTrue((done / "config.json").exists())
+
+    def test_the_notebook_can_be_read(self):
+        book = json.loads((r.training_files() / "RaDUO_training.ipynb")
+                          .read_text(encoding="utf-8"))
+        for cell in book["cells"]:
+            if cell["cell_type"] == "code":
+                lines = "".join(cell["source"]).splitlines()
+                compile("\n".join(
+                    line[:len(line) - len(line.lstrip())] + "pass"
+                    if line.lstrip().startswith("!") else line
+                    for line in lines), "cell", "exec")
+
+
+class Shelf(http.server.BaseHTTPRequestHandler):
+    """Serves DATA like a download site: whole, or from a given byte on."""
+    DATA = bytes(range(256)) * 4000
+    asked = []
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        begin = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+        Shelf.asked.append(begin)
+        self.send_response(206 if begin else 200)
+        self.send_header("Content-Length", str(len(self.DATA) - begin))
+        self.end_headers()
+        try:
+            self.wfile.write(self.DATA[begin:])
+        except OSError:
+            pass
+
+
+class Downloads(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        patch = mock.patch.dict(os.environ, RADUO_HOME=str(self.dir))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.server = Server(("127.0.0.1", 0), Shelf)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+        self.size = len(Shelf.DATA)
+        self.sha = hashlib.sha256(Shelf.DATA).hexdigest()
+        Shelf.asked.clear()
+
+    def test_a_stopped_download_continues(self):
+        dest, stop = self.dir / "sub" / "file.bin", threading.Event()
+
+        def halfway(done):
+            if done > self.size // 2:
+                stop.set()
+
+        with self.assertRaises(r.Cancelled):
+            r.fetch_file(self.url, dest, self.size, self.sha, halfway, stop)
+        self.assertFalse(dest.exists())
+        r.fetch_file(self.url, dest, self.size, self.sha)
+        self.assertEqual(dest.read_bytes(), Shelf.DATA)
+        self.assertGreater(Shelf.asked[1], self.size // 2)
+        self.assertEqual([f.name for f in dest.parent.iterdir()], ["file.bin"])
+
+    def test_a_changed_file_is_never_used(self):
+        dest = self.dir / "file.bin"
+        with self.assertRaisesRegex(RuntimeError, "try again"):
+            r.fetch_file(self.url, dest, self.size, "0" * 64)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_every_download_is_pinned(self):
+        files = [f for m in r.LOCAL_MODELS.values() for f in m["files"].values()]
+        for size, sha256 in files + [b[1:] for b in r.FFMPEG_BUILDS.values()]:
+            self.assertRegex(sha256, "^[0-9a-f]{64}$")
+            self.assertGreater(size, 0)
+        for model in r.LOCAL_MODELS.values():
+            self.assertRegex(model["revision"], "^[0-9a-f]{40}$")
+
+    @unittest.skipIf(os.name == "nt", "uses a shell script")
+    def test_ffmpeg_is_unpacked_and_found(self):
+        pack = self.dir / "pack.zip"
+        with zipfile.ZipFile(pack, "w") as z:
+            z.writestr("imageio_ffmpeg/binaries/ffmpeg-test", "#!/bin/sh\n")
+        with mock.patch.object(Shelf, "DATA", pack.read_bytes()), \
+                mock.patch.object(r, "_FFMPEG_FILES", self.url), \
+                mock.patch.object(r, "ffmpeg_build", lambda: (
+                    "x", pack.stat().st_size,
+                    hashlib.sha256(pack.read_bytes()).hexdigest())):
+            found = r.get_ffmpeg()
+        with mock.patch.object(r.shutil, "which", lambda name: None):
+            self.assertEqual(r.find_ffmpeg(), found)
+
+
+class FreeModel(Case):
+    """The local model with its engine replaced by listen()."""
+
+    def setUp(self):
+        super().setUp()
+        for patch in (mock.patch.dict(os.environ, RADUO_HOME=str(self.dir)),
+                      mock.patch.dict(r._LOCAL_LOADED, clear=True),
+                      mock.patch.dict(r.LOCAL_MODELS, {"base": {
+                          **r.LOCAL_MODELS["base"], "files": {
+                              "model.bin": (4, "")}}})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.local = self.args()
+        r.apply_profile(self.local, r.local_profile("base"))
+
+    def test_says_what_is_missing(self):
+        self.assertIn("downloaded", r.gateway_unusable_reason(self.local))
+        folder = r.local_model_dir("base")
+        folder.mkdir(parents=True)
+        (folder / "model.bin").write_bytes(b"1234")
+        with mock.patch.object(r, "local_engine_installed", lambda: False):
+            self.assertIn("installed", r.gateway_unusable_reason(self.local))
+        with mock.patch.object(r, "local_engine_installed", lambda: True):
+            self.assertEqual(r.gateway_unusable_reason(self.local), "")
+
+    @unittest.skipUnless(r.importlib.util.find_spec("numpy"), "needs numpy")
+    def test_words_and_language_come_back(self):
+        class Whisper:
+            supported_languages = ["en", "ms"]
+
+            def __init__(self, folder, **options):
+                self.folder = folder
+
+            def transcribe(self, audio, language, **options):
+                heard = listen((audio * 32768).astype("int16").tobytes())
+                part = types.SimpleNamespace(
+                    text=" " + " ".join(w for w, _, _ in heard), words=[
+                        types.SimpleNamespace(word=" " + w, start=a, end=b)
+                        for w, a, b in heard])
+                return iter([part]), types.SimpleNamespace(
+                    language=language or "en", language_probability=0.9)
+
+        folder = r.local_model_dir("base")
+        folder.mkdir(parents=True)
+        (folder / "model.bin").write_bytes(b"1234")
+        engine = types.ModuleType("faster_whisper")
+        engine.WhisperModel = Whisper
+        clip = self.dir / "clip.wav"
+        r.write_wav(clip, speech(0, 6))
+        with mock.patch.dict(sys.modules, faster_whisper=engine), \
+                mock.patch.object(r, "local_engine_installed", lambda: True):
+            said = r.transcribe(clip, self.local, None)
+        self.assertEqual((said["text"], said["lang"]), (words(0, 6), "en"))
+        self.assertEqual(len(said["words"]), 6)
+        self.assertEqual(said["model"], "whisper-base")
+
+
+class ReadAloud(Case):
+    def test_text_is_known_and_a_new_take_replaces_the_old(self):
+        ana = r.own_station("Ana", "malay")
+        pcm, args = silence(2) + speech(0, 4) + silence(3), self.args()
+        for _ in range(2):
+            r.add_read_sentence(args, pcm, ana, "Selamat pagi.")
+        rows = r.dedupe_rows(r.read_manifest(
+            Path(args.outdir) / "metadata.jsonl"))
+        self.assertEqual([row["keep"] for row in rows], [False, True])
+        row = rows[1]
+        self.assertEqual((row["text"], row["asr_lang"], row["reviewed"],
+                          row["status"]), ("Selamat pagi.", "ms", True, "ok"))
+        self.assertAlmostEqual(row["duration_sec"], 2.4, delta=0.3)
+        self.assertTrue(r.is_own_voice(row))
+        self.assertEqual(r.clip_state(row), "approved")
+        self.assertEqual(FakeModels.calls, [])
+
+    def test_bad_takes_are_noticed(self):
+        self.assertIn("short", r.take_problem(speech(0, 1)))
+        self.assertIn("heard", r.take_problem(silence(4)))
+        self.assertIn("loud", r.take_problem(
+            struct.pack("<hh", 32767, -32768) * RATE))
+        self.assertEqual(r.take_problem(speech(0, 4)), "")
+
+    def test_sentence_files(self):
+        path = self.dir / "list.txt"
+        for encoding in ("utf-8", "utf-8-sig", "utf-16", "gb18030"):
+            path.write_bytes("\u65e9\u4e0a\u597d\u3002\r\n\r\nHello  there.\r\n"
+                             "Hello there.\r\n".encode(encoding))
+            self.assertEqual(r.read_sentence_file(path),
+                             ["\u65e9\u4e0a\u597d\u3002", "Hello there."], encoding)
+        for path in r.resource_path("assets/sentences").glob("*.txt"):
+            self.assertGreaterEqual(len(r.read_sentence_file(path)), 30)
+            self.assertIn(path.stem, r.LANG_EXPECT)
+
+
+class Listening(unittest.TestCase):
+    def test_play_pause_and_jump(self):
+        clock, begun = [100.0], []
+        player = r.Player()
+        self.addCleanup(player.close)
+        with mock.patch.object(r.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(player, "_stop"), \
+                mock.patch.object(player, "_start", lambda path: begun.append(
+                    r._wav_duration(path))):
+            player.load(silence(10))
+            player.play()
+            clock[0] += 3
+            self.assertAlmostEqual(player.position, 3)
+            player.pause()
+            clock[0] += 50
+            self.assertAlmostEqual(player.position, 3)
+            player.seek(8)
+            player.play()
+            clock[0] += 5
+            self.assertEqual(player.position, 10)
+            player.play()                     # at the end it starts again
+            self.assertEqual(player.position, 0)
+        self.assertEqual([round(x) for x in begun], [10, 2, 10])
 
 
 class Helpers(unittest.TestCase):

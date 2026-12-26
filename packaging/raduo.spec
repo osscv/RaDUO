@@ -2,11 +2,13 @@
 #   RaDUO        the window
 #   raduo-cli    the same program for the command line
 #
-#   pip install -r requirements.txt pyinstaller
+#   pip install -r requirements.txt faster-whisper pyinstaller
 #   pyinstaller packaging/raduo.spec
 import re
 import sys
 from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_dynamic_libs
 
 ROOT = Path(SPECPATH).parent                                     # noqa: F821
 SCRIPT = ROOT / "radio_dataset.py"
@@ -46,10 +48,15 @@ a = Analysis(                                                    # noqa: F821
            (str(ROOT / "source" / "stations.json"), "source"),
            *((str(ROOT / f"{name}.md"), ".")
              for name in ("DISCLAIMER", "TERMS", "PRIVACY"))],
-    # imported only if present, and RaDUO does not need them
-    excludes=["numpy", "PIL", "lxml", "pandas", "torch", "IPython"],
+    binaries=collect_dynamic_libs("ctranslate2"),
+    # imported only if present, and RaDUO does not need them. The free model
+    # gets its audio from FFmpeg, so PyAV and the ONNX runtime can stay out
+    # (110 MB); see _load_local_model
+    excludes=["PIL", "lxml", "pandas", "torch", "IPython", "av", "onnxruntime",
+              "hf_xet", "transformers", "tensorflow"],
 )
-a.datas = [entry for entry in a.datas if "__pycache__" not in entry[0]]
+a.datas = [entry for entry in a.datas if "__pycache__" not in entry[0]
+           and not entry[0].endswith(".onnx")]
 pyz = PYZ(a.pure)                                                # noqa: F821
 
 
