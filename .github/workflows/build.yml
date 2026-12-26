@@ -1,12 +1,12 @@
 # Tests every push and builds the Windows program.
 #   any push      the program is attached to the run (Actions > run > Artifacts)
-#   a tag "v..."  it is also published under Releases
+#   a tag "V..."  it is also published under Releases
 name: Build
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    tags: ["V*", "v*"]
   pull_request:
   workflow_dispatch:
 
@@ -99,6 +99,7 @@ jobs:
 
   release:
     name: Publish on Releases
+    # GitHub ignores upper and lower case here
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, windows]
     runs-on: ubuntu-latest

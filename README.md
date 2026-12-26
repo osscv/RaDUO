@@ -58,7 +58,7 @@ flowchart LR
 
 The program is not signed, so Windows may show a warning the first time. Choose **More info**, then **Run anyway**.
 
-If there is no release yet, or you want the newest build, open the latest run on the [Actions page](https://github.com/osscv/RaDUO/actions/workflows/build.yml?query=branch%3Amain) and download `RaDUO-windows` under Artifacts. GitHub asks you to sign in for that.
+If the newest release does not have that file yet, or you want the latest build, open the latest run on the [Actions page](https://github.com/osscv/RaDUO/actions/workflows/build.yml?query=branch%3Amain) and download `RaDUO-windows` under Artifacts. GitHub asks you to sign in for that.
 
 ### With Python
 
@@ -282,10 +282,10 @@ tests/                need no internet, microphone or API key
 python -m unittest discover -s tests
 ```
 
-Every push runs the tests and builds the Windows program. Pushing a tag such as `v6.7` also publishes it under Releases:
+Every push runs the tests and builds the Windows program. A new tag such as `V6.8` also publishes it under Releases, whether you push it or create it there with **Draft a new release**:
 
 ```bash
-git tag v6.7 && git push origin v6.7
+git tag V6.8 && git push origin V6.8
 ```
 
 <details>
