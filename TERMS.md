@@ -44,7 +44,7 @@ Tell listeners that the speech is synthetic whenever they could take it for real
 
 ## 6. Other people's software and models
 
-RaDUO works with software and models made by others, such as FFmpeg, PyTorch, Whisper and SpeechT5. Each has its own licence. Check the licence of the model you start from before you publish or sell something built on it.
+RaDUO works with software and models made by others, such as FFmpeg, faster-whisper, PyTorch, Whisper and SpeechT5, and can download them for you. Each has its own licence. Check the licence of the model you start from before you publish or sell something built on it.
 
 ## 7. The RaDUO code
 

@@ -3,7 +3,7 @@
 ![RaDUO: record radio or your own voice, transcribe it with several models, and train your own speech model](docs/images/banner.png)
 
 [![Build](https://github.com/osscv/RaDUO/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/osscv/RaDUO/actions/workflows/build.yml)
-![Version 6.7](https://img.shields.io/badge/version-6.7-0f766e)
+![Version 6.8](https://img.shields.io/badge/version-6.8-0f766e)
 ![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-3776ab?logo=python&logoColor=white)
 ![Windows, macOS, Linux](https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-555)
 
@@ -16,7 +16,7 @@
 
 </div>
 
-RaDUO (Radio Dataset Utility and Organizer) builds speech datasets. It records live radio, your microphone or files you already have, cuts the audio into clips at natural pauses, has them transcribed by the speech-to-text services you choose, and lets you check the result. The finished dataset can train a speech-to-text model or a voice of your own, from the same window.
+RaDUO (Radio Dataset Utility and Organizer) builds speech datasets. It records live radio, your microphone or files you already have, cuts the audio into clips at natural pauses, transcribes them for free on your own computer or with the services you choose, and lets you check the result. The finished dataset can train a speech-to-text model or a voice of your own, from the same window.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.png">
@@ -28,12 +28,13 @@ RaDUO (Radio Dataset Utility and Organizer) builds speech datasets. It records l
 ## What it does
 
 - **Records many stations at once.** 299 stations in 20 countries are included, and you can search for more or add your own.
-- **Records you.** Use your microphone, or import audio and video files.
+- **Records you.** Speak freely, read sentences aloud, or import audio and video files.
+- **Transcribes for free.** A Whisper model runs on your computer, with no account, key or cost, and your audio stays with you.
 - **Asks several models about the same clip.** ElevenLabs, Deepgram, OpenRouter, RevoLab, Inworld, Telnyx or your own server. Every answer is kept, and the one most models agree on is used.
 - **Repairs bad transcripts.** Silent files, empty answers and sentences cut off by a timeout are detected and retried, or marked for you.
-- **Makes checking quick.** Listen, correct, approve, next. Sort, search, filter by status or language, and change many clips at once.
+- **Makes checking quick.** The player shows the sound and marks each word as it is spoken. Space plays, Enter approves. Sort, search, filter, and change many clips at once.
 - **Shows what is missing.** Charts tell you which languages, countries or stations have too little usable audio.
-- **Trains models.** Fine-tune Whisper, build speech-to-text from zero, or create a voice from your own recordings.
+- **Trains models.** Fine-tune Whisper, build speech-to-text from zero, or create a voice from your own recordings. No graphics card? Train for free on Google Colab.
 - **Exports** to Excel, CSV, JSONL and the Hugging Face `audiofolder` layout, plus upload files for Azure Custom Speech.
 
 ```mermaid
@@ -52,9 +53,9 @@ flowchart LR
 
 ### Windows, no Python needed
 
-1. Open [Releases](https://github.com/osscv/RaDUO/releases) and download `RaDUO-windows.zip`.
+1. Open [Releases](https://github.com/osscv/RaDUO/releases) and download `RaDUO-windows.zip` (about 70 MB).
 2. Unzip it and double-click `RaDUO.exe`.
-3. The first page shows what is still missing. It can install FFmpeg for you, and it asks for an API key for one speech-to-text service.
+3. The first page shows what is still missing. Press **Install FFmpeg** and **Get the free model**, and you are ready. No account, key or administrator rights are needed.
 
 The program is not signed, so Windows may show a warning the first time. Choose **More info**, then **Run anyway**.
 
@@ -62,13 +63,13 @@ If the newest release does not have that file yet, or you want the latest build,
 
 ### With Python
 
-You need [Python 3.10 or newer](https://www.python.org/downloads/) and [FFmpeg](https://ffmpeg.org/download.html). [Download the code](https://github.com/osscv/RaDUO/archive/refs/heads/main.zip) or clone it:
+You need [Python 3.10 or newer](https://www.python.org/downloads/). [Download the code](https://github.com/osscv/RaDUO/archive/refs/heads/main.zip) or clone it:
 
 ```bash
 git clone https://github.com/osscv/RaDUO.git
 ```
 
-Then start it. The first start sets everything up.
+Then start it. The first start sets everything up, and the first page gets FFmpeg and the free model with one click each.
 
 | System | Start |
 | --- | --- |
@@ -86,21 +87,21 @@ pip install -r requirements.txt
 python radio_dataset.py
 ```
 
-RaDUO needs only two packages, `requests` and `openpyxl`. FFmpeg is a separate program:
+RaDUO needs only two packages, `requests` and `openpyxl`. The free model adds `faster-whisper` when you download it. On Debian and Ubuntu, the window needs one more thing:
 
-| System | Install FFmpeg |
-| --- | --- |
-| Windows | `winget install Gyan.FFmpeg` |
-| macOS | `brew install ffmpeg` |
-| Debian, Ubuntu | `sudo apt install ffmpeg python3-tk python3-venv` |
+```bash
+sudo apt install python3-tk python3-venv
+```
+
+FFmpeg is a separate program. If you already have it, RaDUO uses yours.
 
 </details>
 
 ### Your first dataset
 
-1. **Add a key.** On *API keys*, press **Add key** and paste the key of any provider below.
+1. **Get a model.** On *Models*, press **Get the free model**, or add the API key of any service below.
 2. **Record.** On *Radio*, tick a few stations and press **Start recording**, or open *My voice* and press **Record**.
-3. **Check.** On *Transcripts*, listen, correct what is wrong and press **Approve, next**.
+3. **Check.** On *Transcripts*, press Space to listen, correct what is wrong and press Enter to approve.
 4. **Use it.** On *Dataset*, press **Export now**, or open *Train a model*.
 
 ## Tour
@@ -111,18 +112,32 @@ RaDUO needs only two packages, `requests` and `openpyxl`. FFmpeg is a separate p
 <td width="50%"><img src="docs/images/live.png" alt="Eight stations being recorded at the same time"><br><b>Radio, live.</b> See what every station is doing while clips are transcribed.</td>
 </tr>
 <tr>
-<td><img src="docs/images/voice.png" alt="Recording your own voice"><br><b>My voice.</b> Speak, stop, read the transcript. Import files with the button at the top.</td>
-<td><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/transcripts-light.png"><img src="docs/images/transcripts.png" alt="The list of transcripts with an editor below it"></picture><br><b>Transcripts.</b> A coloured dot shows the status of each clip. Edit below the list.</td>
+<td><img src="docs/images/voice.png" alt="Reading a sentence aloud to record it"><br><b>My voice.</b> Speak freely, or read sentences whose text is already right. Import files with the button at the top.</td>
+<td><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/transcripts-light.png"><img src="docs/images/transcripts.png" alt="The list of transcripts, with a player and an editor below it"></picture><br><b>Transcripts.</b> Click the sound to hear that part. The word being spoken is marked in the text.</td>
 </tr>
 <tr>
 <td><img src="docs/images/dataset.png" alt="Usable audio per language, compared with an even share"><br><b>Dataset.</b> How much there is and how well it is balanced.</td>
 <td><img src="docs/images/train.png" alt="Options for training a model"><br><b>Train a model.</b> Choose what to build, press start and follow the progress.</td>
 </tr>
 <tr>
-<td><img src="docs/images/models.png" alt="The list of speech-to-text models"><br><b>Models.</b> Services, backups if one fails, and a different model per language.</td>
+<td><img src="docs/images/models.png" alt="The list of speech-to-text models"><br><b>Models.</b> The free model and online services, backups if one fails, and a different model per language.</td>
 <td><img src="docs/images/stations.png" alt="The list of radio stations"><br><b>Stations.</b> Find, add, test and switch stations on or off.</td>
 </tr>
 </table>
+
+## The free model
+
+Press **Get the free model** on the first page or on *Models* and choose a size. RaDUO downloads [Whisper](https://github.com/openai/whisper), OpenAI's open speech-to-text model, once. After that it works without internet.
+
+| Size | Download | Speed, measured | Good for |
+| --- | ---: | --- | --- |
+| Quick | 148 MB | 9 times real time | A first try, clear speech |
+| Balanced | 486 MB | 3.5 times real time | Most people |
+| Accurate | 1.6 GB | 1.5 times real time | Difficult audio, and the only one that knows Cantonese |
+
+<sub>Measured with a 15-second clip on 4 processor cores, without a graphics card. Very short clips take relatively longer.</sub>
+
+When you record several stations at once, clips wait in a queue and are transcribed after the recording. An online service is faster for large amounts, and you can use both together.
 
 ## Several models for the same clip
 
@@ -136,7 +151,7 @@ On *Radio*, choose extra models under **Ask more models about the same clip**. F
 - The answer most models agree on becomes the transcript. Your main model wins a tie.
 - Clips with little agreement are listed under **Models disagree**.
 - Text you corrected or approved is never replaced.
-- Each extra model is one more request per clip, and the provider charges for it.
+- Each extra online model is one more request per clip, and the provider charges for it. The free model costs nothing.
 
 ### Services that are ready to use
 
@@ -166,7 +181,7 @@ To repair older clips, press **Fix failed, empty and cut-off clips** on *Dataset
 
 ## Train your own model
 
-Open *Train a model*, choose what to build and press **Start training**.
+Open *Train a model*, choose what to build and press **Start training**. **New to this? The [step-by-step guide](docs/TRAINING.md) explains everything in plain words.**
 
 | | Speech to text | Text to speech |
 | --- | --- | --- |
@@ -178,7 +193,8 @@ Open *Train a model*, choose what to build and press **Start training**.
 
 - **Which clips are used.** Clips marked as doubtful, excluded or repeated are left out. You can limit training to transcripts you approved.
 - **What it needs.** Python 3.10 or newer, also with the Windows program. The first training downloads 2 to 6 GB. An NVIDIA graphics card is strongly recommended.
-- **No graphics card?** Press **Only make the folder** and copy that folder to a computer or cloud notebook that has one. It contains everything.
+- **No graphics card?** Press **More ways to train** and choose **Train for free on Google Colab**. RaDUO packs your clips, and a [ready-made notebook](https://colab.research.google.com/github/osscv/RaDUO/blob/main/training/RaDUO_training.ipynb) does the rest.
+- **The best clips** are sentences you read aloud on *My voice*: their text is right from the start.
 - **Prefer Azure?** Tick **Also make upload files for Azure** to get ZIP files for [Custom Speech](https://learn.microsoft.com/azure/ai-services/speech-service/custom-speech-overview) or custom voice.
 - **Fine-tuning or from zero?** Fine-tuning is right for almost everyone. From zero needs very large amounts of audio before it is useful.
 
@@ -195,15 +211,16 @@ python radio_dataset.py collect --only malay --hours 2 --also deepgram-nova-3
 | Command | What it does |
 | --- | --- |
 | `gui` | Open the window (also without a command) |
+| `get-ffmpeg`, `get-model small` | Download FFmpeg and the free model |
 | `probe` | Check which stations can be reached |
 | `collect --hours 10` | Record and transcribe radio |
 | `record --name Ana --language english` | Record your microphone |
-| `import talk.mp3 lecture.mp4 --name Ana` | Add audio or video files |
+| `import talk.mp3 --backend local --model small` | Add audio or video files, here with the free model |
 | `multi --also deepgram-nova-3 --sample 50` | Ask another model about clips you have |
 | `retry` | Fix failed, empty and cut-off clips |
 | `stats` | Show how much there is per language, country and station |
 | `export` | Rebuild the Excel and CSV files |
-| `prepare stt`, `train stt`, `use-model stt` | Train and run a speech-to-text model |
+| `prepare stt`, `train stt`, `use-model stt` | Train and run a speech-to-text model (`prepare stt --zip` for Google Colab) |
 | `prepare tts`, `train tts`, `use-model tts "Hello"` | Train and use your voice |
 | `discover` | Find new stations on radio-browser.info |
 | `cleanup`, `purge` | Preview and remove unusable audio or rows |
@@ -272,7 +289,8 @@ Stream addresses change. Press **Test streams** on *Stations* before a long reco
 
 ```text
 radio_dataset.py      the whole program
-training/             scripts that are copied into a training folder
+training/             scripts for training folders, and the Colab notebook
+assets/sentences/     sentences to read aloud; add a file to add a language
 source/               station list and model settings
 packaging/            builds the Windows program
 tests/                need no internet, microphone or API key
@@ -301,7 +319,7 @@ git tag V6.8 && git push origin V6.8
 
 RaDUO is for learning and research and comes without warranty. Radio programmes, music and their transcripts usually belong to someone else: you need the right to record, share or train on what you use. Tell people before you record them. The included stations are public addresses and not partners of this project.
 
-RaDUO has no server and no analytics. Your audio goes only to the speech-to-text services you choose.
+RaDUO has no server and no analytics. With the free model your audio stays on your computer; otherwise it goes only to the services you choose.
 
 **[Disclaimer](DISCLAIMER.md)** &nbsp;·&nbsp; **[Terms of Use](TERMS.md)** &nbsp;·&nbsp; **[Privacy Policy](PRIVACY.md)**
 

@@ -143,7 +143,7 @@ DEFAULT_LENGTH_BUCKETS = [
 
 APP_SHORT_NAME = "RaDUO"
 APP_NAME = "Radio ASR Dataset Builder"
-APP_VERSION = "V6.7"
+APP_VERSION = "V6.8"
 APP_AUTHOR = "KHOO LAY YANG"
 APP_WEBSITE = "www.dkly.net"
 APP_CREDIT = (
@@ -3038,7 +3038,7 @@ LOCAL_MODELS = {
     },
     "large-v3-turbo": {
         "title": "Accurate", "note": "The most accurate, and the only one that "
-                                     "knows Cantonese. Slow without a fast "
+                                     "knows Cantonese. Needs a fast "
                                      "processor.",
         "repo": "dropbox-dash/faster-whisper-large-v3-turbo",
         "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
@@ -8476,10 +8476,11 @@ LAYOUT
     training/<stt|tts>/     training folders, see TRAINING A MODEL
 
 FIRST RUN
-  1. python radio_dataset.py init-config      # optional: writable roster
-  2. python radio_dataset.py probe            # confirm streams are alive
-  3. python radio_dataset.py collect --hours 10
-  4. python radio_dataset.py stats            # what did I get?
+  1. python radio_dataset.py get-ffmpeg       # if this computer has none
+  2. python radio_dataset.py get-model        # free, no API key needed
+  3. python radio_dataset.py probe            # confirm streams are alive
+  4. python radio_dataset.py collect --hours 10 --backend local
+  5. python radio_dataset.py stats            # what did I get?
 
 EVERYDAY COMMANDS
   probe        check every stream, randomised clip length (--probe-seconds 4-10)
@@ -8509,6 +8510,18 @@ YOUR OWN VOICE AND FILES
     import interview.mp3 lecture.mp4 --name "Ana" --language english
   Long recordings are split at pauses. In the window, open My voice.
 
+  My voice can also show sentences to read aloud. Their text is known, so no
+  model is asked and the clips are approved straight away.
+
+THE FREE MODEL
+    get-model base                 148 MB, quick
+    get-model small                486 MB, the best choice for most computers
+    get-model large-v3-turbo       1.6 GB, the most accurate
+    collect --backend local --model small
+  Whisper then runs on this computer: no key, no cost, and no audio is sent
+  anywhere. On four processor cores "small" works about three times as fast as
+  people speak, so with many stations clips wait until after the recording.
+
 SEVERAL MODELS FOR THE SAME CLIP
     collect --profile openrouter-whisper --also deepgram-nova-3 \
             --also elevenlabs-scribe
@@ -8535,8 +8548,9 @@ TRAINING A MODEL
     train tts --i-have-permission  a voice made from your own recordings
     use-model tts "Good morning"   writes a WAV file
   The first run installs PyTorch into the training folder (2 to 6 GB). An
-  NVIDIA graphics card is strongly advised; the folder can be copied to a
-  computer that has one. --azure adds upload files for Azure Custom Speech.
+  NVIDIA graphics card is strongly advised. Without one, "prepare stt --zip"
+  packs the clips for free training on Google Colab; docs/TRAINING.md explains
+  it step by step. --azure adds upload files for Azure Custom Speech.
   A voice is only ever built from recordings of your own, never from radio.
 
 PICKING WHAT TO RECORD

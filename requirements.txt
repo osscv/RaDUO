@@ -1,4 +1,5 @@
-# RaDUO needs these two. FFmpeg is a separate program: https://ffmpeg.org
+# RaDUO needs these two. The window downloads FFmpeg and the free model for you;
+# the free model then adds the package faster-whisper.
 # Training installs its own packages into the training folder.
 requests>=2.31
 openpyxl>=3.1
