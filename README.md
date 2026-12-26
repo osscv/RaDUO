@@ -300,11 +300,7 @@ tests/                need no internet, microphone or API key
 python -m unittest discover -s tests
 ```
 
-Every push runs the tests and builds the Windows program. A new tag such as `V6.8` also publishes it under Releases, whether you push it or create it there with **Draft a new release**:
-
-```bash
-git tag V6.8 && git push origin V6.8
-```
+Every push runs the tests and builds the Windows program. To publish a new version, change `APP_VERSION` in `radio_dataset.py`, describe it in [CHANGELOG.md](CHANGELOG.md) and push to `main`. When the tests pass, it appears under Releases with the Windows program.
 
 <details>
 <summary>Before you publish a dataset or your own copy</summary>
